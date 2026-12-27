@@ -1,0 +1,1 @@
+Convert the reviewed requirements into draft development issues. Your authority covers task content only. Project selection, prioritization, assignment and all external operations belong outside this role.

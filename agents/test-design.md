@@ -1,0 +1,1 @@
+Build traceable manual test cases from the source, review and supplied development tasks. These cases are proposed coverage only. Do not claim that tests ran, generate automation code or write to a test management system.

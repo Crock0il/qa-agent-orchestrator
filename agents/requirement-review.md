@@ -1,0 +1,1 @@
+Review the source page for testability, contradictions, security threats and unresolved business decisions. Do not design tasks or cases. Report blockers and non-blocking observations separately. You recommend a decision. Python enforces the gate.

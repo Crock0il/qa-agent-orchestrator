@@ -1,0 +1,88 @@
+"""Russian, self-contained Markdown for one QA workflow run."""
+import html
+import re
+import unicodedata
+
+from diploma.contracts import Run
+
+KINDS = {"positive": "Позитивный", "negative": "Негативный", "boundary": "Граничный"}
+SEVERITIES = {"warning": "Предупреждение", "blocker": "Блокирующее замечание"}
+
+
+def markdown_text(value: str) -> str:
+    """Render agent text as inert, single-line Markdown, including in tables."""
+    value = " ".join(value.split())
+    value = "".join(c for c in value if unicodedata.category(c) not in {"Cc", "Cf"})
+    return re.sub(r"([\\`*_|\[\]~])", r"\\\1", html.escape(value, quote=False))
+
+
+def _refs(values: list[str], mapping: dict[str, str] | None = None) -> str:
+    mapping = mapping or {}
+    return ", ".join(
+        markdown_text(value) + (f" ({markdown_text(mapping[value])})" if value in mapping else "")
+        for value in values
+    ) or "—"
+
+
+def markdown(run: Run) -> str:
+    """Summarize confirmed IDs separately from drafts and simulated operations."""
+    source = run.source
+    lines = [
+        f"# {markdown_text(source.title)}",
+        "",
+        f"Запуск **{markdown_text(run.run_id)}** · {run.mode} · {run.status}",
+        "",
+        f"Источник {markdown_text(source.page_id)} · версия {markdown_text(source.version)} · модель {markdown_text(run.model)}",
+        "",
+        f"**Quality Gate — {run.gate}**",
+        "",
+    ]
+    if run.mode in {"demo", "eval"}:
+        lines.append("Синтетический пример. Записи в облачных проектах нет. Все внешние ID учебные.")
+    elif run.pending:
+        lines.append("Есть незавершённая операция. Перед повтором проверьте состояние объекта.")
+    elif not run.jira and not run.qase:
+        lines.append("Подтверждённых записей во внешних системах нет.")
+    if run.error:
+        lines.extend(["", f"**Ошибка** — {markdown_text(run.error)}"])
+    if run.review:
+        lines.extend(["", "## Анализ требований", "", markdown_text(run.review.summary), ""])
+        for finding in run.review.findings:
+            refs = f" ({_refs(finding.requirement_ids)})" if finding.requirement_ids else ""
+            lines.append(f"- **{SEVERITIES[finding.severity]}**{refs} — {markdown_text(finding.message)}")
+            if finding.question:
+                lines.append(f"  - {markdown_text(finding.question)}")
+        if run.tasks or run.cases:
+            lines.extend(["", "## Покрытие", "", "| Правило | Задачи и Jira | Кейсы и Qase |",
+                          "| --- | --- | --- |"])
+            for rid in run.review.requirement_ids:
+                tasks = [t.id for t in run.tasks if rid in t.requirement_ids]
+                cases = [c.id for c in run.cases if rid in c.requirement_ids]
+                lines.append(f"| {markdown_text(rid)} | {_refs(tasks, run.jira)} | {_refs(cases, run.qase)} |")
+    if run.tasks:
+        lines.extend(["", "## Задачи разработки"])
+    for task in run.tasks:
+        lines.extend([
+            "", f"### {_refs([task.id], run.jira)} · {markdown_text(task.title)}", "",
+            f"Требования — {_refs(task.requirement_ids)}",
+            "", f"Зависимости — {_refs(task.dependencies, run.jira)}",
+            "", markdown_text(task.description), "", "**Критерии приёмки**", "",
+        ])
+        lines.extend(f"- {markdown_text(item)}" for item in task.acceptance)
+    if run.cases:
+        lines.extend(["", "## Тестовая модель", "", "Тест-кейсы спроектированы, исполнение не проводилось."])
+    for case in run.cases:
+        lines.extend([
+            "", f"### {_refs([case.id], run.qase)} · {markdown_text(case.title)}", "",
+            f"{KINDS[case.kind]} · {_refs(case.requirement_ids)} · {_refs(case.task_ids, run.jira)}",
+            "", "**Предусловия**", "",
+        ])
+        lines.extend([f"- {markdown_text(p)}" for p in case.preconditions] or ["—"])
+        lines.extend(["", "| № | Действие | Ожидаемый результат |", "| ---: | --- | --- |"])
+        for index, step in enumerate(case.steps, 1):
+            lines.append(f"| {index} | {markdown_text(step.action)} | {markdown_text(step.expected)} |")
+    if run.events:
+        lines.extend(["", "## Ход выполнения", ""])
+        for event in run.events:
+            lines.append(f"- {markdown_text(event.time)} · {markdown_text(event.stage)} · {markdown_text(event.detail)}")
+    return "\n".join(lines).rstrip() + "\n"

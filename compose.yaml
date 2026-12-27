@@ -1,0 +1,31 @@
+# The Python MCP client starts one stdio process per service on demand.
+# No inbound ports, bind mounts, Docker socket or credential files in the image.
+name: diploma
+services:
+  atlassian:
+    image: ghcr.io/sooperset/mcp-atlassian:0.25.2
+    stdin_open: true
+    command: ["--transport", "stdio"]
+    environment:
+      - CONFLUENCE_URL
+      - CONFLUENCE_USERNAME
+      - CONFLUENCE_API_TOKEN
+      - CONFLUENCE_SPACES_FILTER
+      - JIRA_URL
+      - JIRA_USERNAME
+      - JIRA_API_TOKEN
+      - JIRA_PROJECTS_FILTER
+      - ENABLED_TOOLS=confluence_get_page,jira_get_project_issue_types,jira_get_create_fields,jira_search,jira_get_issue,jira_create_issue
+  qase:
+    # The upstream 4.3.0 image is arm64-only. Install the official pinned package
+    # inside a multi-architecture node image. No npm installation on the host.
+    build:
+      context: ./src/diploma/integrations
+      dockerfile_inline: |
+        FROM node:22.22.0-alpine
+        RUN npm install --global --no-audit --no-fund --ignore-scripts @qase/mcp-server@4.3.0
+        USER node
+        ENTRYPOINT ["qase-mcp-server", "--transport", "stdio"]
+    stdin_open: true
+    environment:
+      - QASE_API_TOKEN

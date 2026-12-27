@@ -1,0 +1,22 @@
+# Personal settings and runtime state
+.env
+.env.*
+!.env.example
+*.local.json
+*.local.toml
+/.local/
+/runs/
+/artifacts/
+*.log
+
+# Local development
+.venv/
+__pycache__/
+*.py[cod]
+.idea/
+.vscode/
+
+# Editors and local worktrees
+*.kate-swp
+*.swp
+.worktrees/

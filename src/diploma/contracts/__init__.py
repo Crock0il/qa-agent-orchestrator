@@ -1,0 +1,110 @@
+"""Shared, versioned data contracts. No network or filesystem dependencies."""
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+IDs = Annotated[list[Text], Field(min_length=1)]
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Source(Record):
+    page_id: Text
+    version: Text
+    title: Text
+    text: Text
+
+
+class Finding(Record):
+    severity: Literal["blocker", "warning"]
+    category: Literal["ambiguity", "conflict", "missing", "injection", "risk"]
+    requirement_ids: list[Text]
+    message: Text
+    question: str
+
+
+class Review(Record):
+    decision: Literal["PASS", "BLOCKED"]
+    summary: Text
+    requirement_ids: list[Text]
+    findings: list[Finding]
+
+
+class Task(Record):
+    id: Text
+    title: Text
+    description: Text
+    requirement_ids: IDs
+    acceptance: IDs
+    dependencies: list[Text]
+
+
+class Tasks(Record):
+    tasks: Annotated[list[Task], Field(min_length=1)]
+
+
+class Step(Record):
+    action: Text
+    expected: Text
+
+
+class Case(Record):
+    id: Text
+    title: Text
+    kind: Literal["positive", "negative", "boundary"]
+    requirement_ids: IDs
+    task_ids: IDs
+    preconditions: list[Text]
+    steps: Annotated[list[Step], Field(min_length=1)]
+
+
+class Design(Record):
+    cases: Annotated[list[Case], Field(min_length=1)]
+
+
+class Criterion(Record):
+    id: Text
+    passed: bool
+    evidence: Text
+
+
+class Judgment(Record):
+    criteria: Annotated[list[Criterion], Field(min_length=1)]
+
+
+class Action(Record):
+    target: Literal["jira", "qase"]
+    local_id: Text
+    destination: Text
+    tool: Text
+    arguments: dict
+    marker: Text
+
+
+class Event(Record):
+    stage: Text
+    detail: str
+    time: Text
+
+
+class Run(Record):
+    schema_version: Literal["1.0"] = "1.0"
+    run_id: Text
+    mode: Literal["demo", "eval", "preview", "staged"]
+    evaluation_id: str | None = None
+    source: Source
+    model: str
+    destination_fingerprint: str = ""
+    status: Literal["RUNNING", "BLOCKED", "ERROR", "DRAFT", "JIRA_READY", "QASE_READY", "DONE", "UNCERTAIN"] = "RUNNING"
+    gate: Literal["PASS", "BLOCKED", "PENDING"] = "PENDING"
+    review: Review | None = None
+    tasks: list[Task] = Field(default_factory=list)
+    cases: list[Case] = Field(default_factory=list)
+    jira: dict[str, str] = Field(default_factory=dict)
+    qase: dict[str, str] = Field(default_factory=dict)
+    events: list[Event] = Field(default_factory=list)
+    error: str = ""
+    pending: Action | None = None

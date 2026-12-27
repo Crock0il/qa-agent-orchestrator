@@ -1,0 +1,16 @@
+# Скопируйте файл в config.local.toml. Используйте отдельный учебный сайт.
+[atlassian]
+site = "https://your-study-site.atlassian.net"
+space = "SHOP"
+page_id = "123456"
+project = "SHOP"
+issue_type = "Task"
+
+[qase]
+project = "SHOP"
+suite_id = 1
+
+# При необходимости задайте модель и тайм-аут Codex.
+# [codex]
+# model = "..."
+# timeout = 300
