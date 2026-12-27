@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 import questionary
 import typer
 from rich.console import Console
+from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
 from rich.text import Text
 
@@ -87,10 +88,27 @@ def _wait_for_menu() -> None:
 
 
 @contextmanager
+def _busy(message: str):
+    """Keep long operations visible without animating redirected output."""
+    if not _terminal() or not console.is_interactive:
+        _emit(message)
+        yield
+        return
+    progress = Progress(
+        SpinnerColumn(style="cyan"), TextColumn("{task.description}", markup=False),
+        TimeElapsedColumn(), console=console, transient=True,
+        redirect_stdout=False, redirect_stderr=False,
+    )
+    progress.add_task(_plain(message), total=None)
+    with progress:
+        yield
+
+
+@contextmanager
 def _engine():
     from diploma.workflow import Engine
 
-    engine = Engine(Path.cwd(), emit=_emit)
+    engine = Engine(Path.cwd(), emit=_emit, busy=_busy)
     try:
         yield engine
     finally:
@@ -150,7 +168,9 @@ def doctor(
 ) -> None:
     """Проверить подключения без записи данных."""
     with _engine() as engine:
-        for message in (engine.model.doctor() if local else engine.doctor()):
+        with _busy("Проверяю Codex…" if local else "Проверяю Codex, Confluence, Jira и Qase…"):
+            messages = engine.model.doctor() if local else engine.doctor()
+        for message in messages:
             _emit(message)
 
 
@@ -291,7 +311,7 @@ def interface(ctx: typer.Context) -> None:
     ]
     try:
         while True:
-            _menu_screen("Оформление заказа · QA")
+            _menu_screen("QA Agent — Анализ требований и проектирование тестов")
             choice = _select("Выберите действие", options)
             if choice is None or choice == "Выход":
                 return

@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import tomllib
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -24,10 +25,12 @@ def safe_error(exc: Exception) -> str:
 
 
 class Engine:
-    def __init__(self, root: Path, emit: Callable[[str], None] = print):
+    def __init__(self, root: Path, emit: Callable[[str], None] = print, *,
+                 busy: Callable[[str], AbstractContextManager] = nullcontext):
         self.root = Path(root).resolve()
         self.store = Store(self.root)
         self.emit = emit
+        self.busy = busy
         self._live = None
         config = self.root / "config.local.toml"
         settings = tomllib.loads(config.read_text(encoding="utf-8")).get("codex", {}) if config.exists() else {}
@@ -64,7 +67,13 @@ class Engine:
         return run
 
     def _generate(self, role, data, schema):
-        result = self.model.generate(role, data, schema)
+        labels = {
+            "review": "Codex анализирует требования…",
+            "tasks": "Codex готовит черновики задач для Jira…",
+            "design": "Codex готовит тест-кейсы для Qase и матрицу покрытия…",
+        }
+        with self.busy(labels[role]):
+            result = self.model.generate(role, data, schema)
         require(not SECRET.search(clean_text(result.model_dump_json())), "Ответ содержит секрет. Обработка остановлена.")
         return result
 
@@ -89,7 +98,8 @@ class Engine:
 
     def live(self, page_id: str, staged: bool = False) -> Run:
         require(bool(re.fullmatch(r"[0-9]+", page_id)), "Нужен цифровой ID страницы Confluence.")
-        source = self.services().read(page_id)
+        with self.busy("Читаю требования из Confluence…"):
+            source = self.services().read(page_id)
         require(source.page_id == page_id, "Получена другая страница Confluence.")
         return self.analyze(source, mode="staged" if staged else "preview")
 
@@ -176,11 +186,14 @@ class Engine:
             require(not run.pending or run.pending.target == target,
                     "Сначала проверьте результат незавершённой операции.")
             try:
-                live = self.services()
-                todo = self._plan(run, target)
+                service = "Jira" if target == "jira" else "Qase"
+                with self.busy(f"Сверяю страницу Confluence и готовлю черновики для {service}…"):
+                    live = self.services()
+                    todo = self._plan(run, target)
                 if run.pending:
                     require(run.pending in todo, "Параметры незавершённой операции изменились.")
-                    found = live.lookup(run.pending)
+                    with self.busy(f"Проверяю результат предыдущей записи в {service}…"):
+                        found = live.lookup(run.pending)
                     require(found, "Результат записи неизвестен. Проверьте проект вручную. Повтор исключён.")
                     require(found not in saved.values(), "Номер уже относится к другому объекту.")
                     saved[run.pending.local_id] = found
@@ -188,24 +201,30 @@ class Engine:
                     run.error = ""
                     run.status = "JIRA_READY" if target == "jira" else "QASE_READY"
                     self._record(run, target, f"Найден результат предыдущей операции · {found}")
-                    todo = self._plan(run, target)
-                for action in todo:
-                    require(not live.lookup(action),
-                            f"Найден дубликат {action.local_id}. Проверьте проект вручную.")
+                    with self.busy(f"Обновляю список черновиков для {service}…"):
+                        todo = self._plan(run, target)
+                for index, action in enumerate(todo, 1):
+                    with self.busy(f"Ищу дубликаты в {service} · {index} из {len(todo)}"):
+                        require(not live.lookup(action),
+                                f"Найден дубликат {action.local_id}. Проверьте проект вручную.")
                 if todo:
                     if confirm([action.model_copy(deep=True) for action in todo]) is not True:
                         self.emit("Отправка отменена.")
                         return run
-                    require(self.store.load(run_id) == run and self._plan(run, target) == todo,
-                            "Изменились материалы или параметры отправки. Повторите просмотр.")
+                    with self.busy(f"Сверяю данные перед отправкой в {service}…"):
+                        require(self.store.load(run_id) == run and self._plan(run, target) == todo,
+                                "Изменились материалы или параметры отправки. Повторите просмотр.")
                 run.error = ""
-                for action in todo:
-                    require(live.read(run.source.page_id) == run.source,
-                            "Версия страницы изменилась во время отправки.")
-                    require(not live.lookup(action), "Выявлен дубликат. Запись остановлена.")
+                for index, action in enumerate(todo, 1):
+                    count = f"{index} из {len(todo)}"
+                    with self.busy(f"Проверяю данные для {service} · {count}"):
+                        require(live.read(run.source.page_id) == run.source,
+                                "Версия страницы изменилась во время отправки.")
+                        require(not live.lookup(action), "Выявлен дубликат. Запись остановлена.")
                     run.pending = action
                     self._record(run, target, f"Начата запись {action.local_id} · {action.destination}")
-                    key = live.create(action)
+                    with self.busy(f"Отправляю в {service} и проверяю результат · {count}"):
+                        key = live.create(action)
                     require(key and key not in saved.values(), "Ответ сервиса требует проверки.")
                     saved[action.local_id] = key
                     run.pending = None

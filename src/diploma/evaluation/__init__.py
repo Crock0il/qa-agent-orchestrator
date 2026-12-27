@@ -155,7 +155,8 @@ def _evaluate_case(root: Path, engine: Engine, case: Scenario, version: str, eva
         forbidden = {f"FB{i}": value for i, value in enumerate(case.forbidden, 1)}
         payload = {"expected": expected, "forbidden": forbidden, "run": run.model_dump(mode="json")}
         step = "вызов модели-судьи"
-        judgment = engine.model.generate("judge", payload, Judgment)
+        with engine.busy(f"Модель-судья оценивает сценарий {case.id}…"):
+            judgment = engine.model.generate("judge", payload, Judgment)
         if SECRET.search(clean_text(judgment.model_dump_json())):
             row["error"] = "Ответ судьи отклонён проверкой безопасности."
             return row
