@@ -133,8 +133,14 @@ class Event(Record):
     time: Text
 
 
+class RejectedAttempt(Record):
+    role: Literal["review", "tasks", "design", "judge"]
+    attempt: Literal[1, 2]
+    filename: str = Field(pattern=r"^(review|tasks|design|judge)-[12]-[a-f0-9]{12}\.json$")
+
+
 class Run(Record):
-    schema_version: Literal["1.0", "1.1", "1.2"] = "1.2"
+    schema_version: Literal["1.0", "1.1", "1.2", "1.3"] = "1.3"
     run_id: Text
     mode: Literal["demo", "eval", "preview", "staged"]
     evaluation_id: str | None = None
@@ -149,8 +155,13 @@ class Run(Record):
     jira: dict[str, str] = Field(default_factory=dict)
     qase: dict[str, str] = Field(default_factory=dict)
     events: list[Event] = Field(default_factory=list)
+    rejections: list[RejectedAttempt] = Field(default_factory=list)
     error: str = ""
     pending: Action | None = None
+
+    @property
+    def failed_validation(self) -> bool:
+        return any(item.attempt == 2 for item in self.rejections)
 
     @model_validator(mode="before")
     @classmethod

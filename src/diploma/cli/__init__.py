@@ -18,7 +18,8 @@ from rich.text import Text
 
 from diploma.contracts import Action, Review, Run
 from diploma.evaluation import demo_sources, evaluate
-from diploma.reports import SEVERITIES, markdown
+from diploma.reports import SEVERITIES, markdown, unverified_lines
+from diploma.storage import Store
 
 
 class _RussianHelp:
@@ -115,7 +116,7 @@ def _engine():
         engine.close()
 
 
-def _summary(run: Run) -> None:
+def _summary(run: Run, store: Store) -> None:
     console.rule(Text(_plain(run.source.title)))
     _emit(f"{run.run_id} · {run.status} · Quality Gate — {run.gate}")
     if run.mode in {"demo", "eval"}:
@@ -132,6 +133,10 @@ def _summary(run: Run) -> None:
                 _emit(f"  {finding.question}")
     if run.error:
         _emit("Ошибка — " + run.error)
+    if run.failed_validation:
+        for line in unverified_lines(run, store.rejected_reviews(run)):
+            _emit(line)
+        _emit(f"Отклонённые ответы — runs/{run.run_id}/rejected/")
     _emit(f"Задач — {len(run.tasks)} · Тест-кейсов — {len(run.cases)}")
     _emit(f"Отчёт — runs/{run.run_id}/report.md")
 
@@ -184,7 +189,7 @@ def demo() -> None:
         ok = True
         for source, expected in zip(demo_sources(Path.cwd()), (("PASS", "DRAFT"), ("BLOCKED", "BLOCKED")), strict=True):
             run = engine.analyze(source, mode="demo")
-            _summary(run)
+            _summary(run, engine.store)
             ok &= (run.gate, run.status) == expected
         if not ok:
             raise typer.Exit(1)
@@ -198,7 +203,7 @@ def analyze(
     """Подготовить черновики по странице Confluence."""
     with _engine() as engine:
         run = engine.live(page_id, staged=staged)
-        _summary(run)
+        _summary(run, engine.store)
         _check_status(run)
 
 
@@ -224,7 +229,8 @@ def history() -> None:
 def show(run_id: Annotated[str, typer.Argument(help="Номер запуска из истории.")]) -> None:
     """Открыть сохранённый результат без вызова модели."""
     with _engine() as engine:
-        _emit(markdown(engine.store.load_for_display(run_id)))
+        run = engine.store.load_for_display(run_id)
+        _emit(markdown(run, engine.store.rejected_reviews(run)))
 
 
 @app.command(cls=_Command)
@@ -235,7 +241,7 @@ def review(
     """Просмотреть данные и решить, отправлять ли их."""
     with _engine() as engine:
         run = engine.review(run_id, target, _confirm)
-        _summary(run)
+        _summary(run, engine.store)
         _check_status(run)
 
 

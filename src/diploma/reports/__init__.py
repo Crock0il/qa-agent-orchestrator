@@ -2,8 +2,10 @@
 import html
 import re
 import unicodedata
+from collections.abc import Iterable
 
 from diploma.contracts import Review, Run
+from diploma.workflow.checks import INSTRUCTION, SECRET, clean_text
 
 KINDS = {"positive": "Позитивный", "negative": "Негативный", "boundary": "Граничный"}
 SEVERITIES = {"warning": "Предупреждение", "blocker": "Блокирующее замечание"}
@@ -26,7 +28,33 @@ def _refs(values: list[str], mapping: dict[str, str] | None = None) -> str:
     ) or "—"
 
 
-def markdown(run: Run) -> str:
+def unverified_lines(run: Run, reviews: Iterable[tuple[int, object]]) -> list[str]:
+    """Extract only human-facing fields, without accepting a partial Review."""
+    if not run.failed_validation:
+        return []
+    lines = ["ВНИМАНИЕ. Обе попытки отклонены. Данные ниже не проверены.",
+             "Обработка остановлена. Публикация из этого запуска запрещена."]
+    seen = set()
+    for attempt, review in reviews:
+        findings = review.get("findings") if isinstance(review, dict) else None
+        if not isinstance(findings, list):
+            continue
+        for finding in findings:
+            if not isinstance(finding, dict):
+                continue
+            for key, label in (("message", "Замечание"), ("question", "Вопрос")):
+                value = finding.get(key)
+                if not isinstance(value, str):
+                    continue
+                text = clean_text(value)
+                if not text or text in seen or SECRET.search(text) or INSTRUCTION.search(text):
+                    continue
+                seen.add(text)
+                lines.append(f"Попытка {attempt} · {label} · {text}")
+    return lines
+
+
+def markdown(run: Run, reviews: Iterable[tuple[int, object]] = ()) -> str:
     """Summarize confirmed IDs separately from drafts and simulated operations."""
     source = run.source
     lines = [
@@ -47,6 +75,13 @@ def markdown(run: Run) -> str:
         lines.append("Подтверждённых записей во внешних системах нет.")
     if run.error:
         lines.extend(["", f"**Ошибка** — {markdown_text(run.error)}"])
+    if run.rejections:
+        lines.extend(["", "## Отклонённые ответы", ""])
+        if run.failed_validation:
+            lines.extend(f"- {markdown_text(line)}" for line in unverified_lines(run, reviews))
+            lines.append("")
+        for ref in run.rejections:
+            lines.append(f"- [{ref.role} · попытка {ref.attempt}](rejected/{ref.filename})")
     if run.review:
         lines.extend(["", "## Анализ требований", "", markdown_text(run.review.summary), ""])
         for finding in run.review.findings:

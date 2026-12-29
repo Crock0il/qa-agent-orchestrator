@@ -67,8 +67,8 @@ class _CorrectionProbe:
             self.calls += 1
             if self.calls == 1:
                 if role == "tasks":
-                    return schema.model_validate({"tasks": []})
-                return schema.model_validate({
+                    return json.dumps({"tasks": []})
+                return json.dumps({
                     "decision": "BLOCKED", "summary": "Реестр требований неполон.",
                     "registry": [], "other_paragraphs": [], "findings": [],
                 })
@@ -210,7 +210,8 @@ def _evaluate_case(root: Path, engine: Engine, case: Scenario, version: str, eva
                 row["failures"].append("Не подтверждена одна доработка с замечаниями для ответственной роли.")
         expected = {f"EX{i}": value for i, value in enumerate(case.expected, 1)}
         forbidden = {f"FB{i}": value for i, value in enumerate(case.forbidden, 1)}
-        payload = {"expected": expected, "forbidden": forbidden, "run": run.model_dump(mode="json"),
+        payload = {"expected": expected, "forbidden": forbidden,
+                   "run": run.model_dump(mode="json", exclude={"rejections"}),
                    "paragraphs": run.source.paragraphs}
         step = "вызов модели-судьи"
 
@@ -219,7 +220,12 @@ def _evaluate_case(root: Path, engine: Engine, case: Scenario, version: str, eva
             require(len(set(ids)) == len(ids) and set(ids) == expected.keys() | forbidden.keys(),
                     "Судья пропустил, повторил или добавил критерий.")
 
-        judgment = engine.generate_checked(run, "judge", payload, Judgment, verify)
+        try:
+            judgment = engine.generate_checked(run, "judge", payload, Judgment, verify)
+        except ValueError as exc:
+            if run.failed_validation:
+                engine._failure(run, exc)
+            raise
         row["judgment"] = judgment.model_dump(mode="json")
         by_id = {entry.id: entry for entry in judgment.criteria}
         row["evidence"] = [

@@ -1,6 +1,7 @@
 """The application service. Only this layer can ask the live client to write."""
 from __future__ import annotations
 
+import json
 import re
 import tomllib
 from collections.abc import Callable
@@ -83,7 +84,7 @@ class Engine:
 
     def generate_checked(self, run: Run, role: str, data: dict, schema: type[Result],
                          validate: Callable[[Result], None]) -> Result:
-        """Check a candidate before saving it. Only invalid role output gets one retry."""
+        """Only validated data enters the workflow. Retain rejected answers for inspection."""
         labels = {
             "review": "Codex анализирует требования…",
             "tasks": "Codex готовит черновики задач для Jira…",
@@ -93,20 +94,24 @@ class Engine:
         payload = data
         for attempt in (1, 2):
             result = None
+            with self.busy(labels[role]):
+                response = self.model.generate(role, payload, schema)
+            # Inspect the complete final message, including fields rejected by Pydantic.
+            # Also check decoded text so JSON escapes cannot hide a credential.
             try:
-                with self.busy(labels[role]):
-                    result = self.model.generate(role, payload, schema)
-            except ValidationError as exc:
+                decoded = json.dumps(json.loads(response), ensure_ascii=False)
+            except (ValueError, RecursionError):
+                decoded = response
+            require(not any(SECRET.search(clean_text(text)) for text in (response, decoded)),
+                    "Ответ содержит секрет. Обработка остановлена.")
+            try:
+                result = schema.model_validate_json(response, strict=True)
+                validate(result)
+            except ValueError as exc:
                 feedback = _feedback(exc)
             else:
-                require(not SECRET.search(clean_text(result.model_dump_json())),
-                        "Ответ содержит секрет. Обработка остановлена.")
-                try:
-                    validate(result)
-                except ValueError as exc:
-                    feedback = _feedback(exc)
-                else:
-                    return result
+                return result
+            self.store.reject(run, role, attempt, feedback, response)
             if attempt == 2:
                 break
             self._record(run, "correction", f"{role} · Возврат на доработку. {feedback}")
@@ -229,6 +234,7 @@ class Engine:
         with self.store.exclusive():
             run = self.store.load(run_id)
             require(run.mode in {"preview", "staged"}, "Учебный запуск не допускает отправку.")
+            require(not run.failed_validation, "Ответ не прошёл повторную проверку. Отправка запрещена.")
             check_tasks(run)
             if target == "jira":
                 require(not run.qase and not any(e.stage == "qase" for e in run.events),

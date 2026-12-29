@@ -6,11 +6,9 @@ import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
-from typing import TypeVar
 
 from pydantic import BaseModel
 
-Result = TypeVar("Result", bound=BaseModel)
 _ROLES = {
     "review": "requirement-review",
     "tasks": "task-design",
@@ -59,7 +57,7 @@ def _invoke(args: list[str], cwd: Path, timeout: int, prompt: str = "") -> str:
     return proc.stdout
 
 
-def _decode(events: str, schema: type[Result]) -> Result:
+def _decode(events: str) -> str:
     final = None
     complete = False
     try:
@@ -79,12 +77,12 @@ def _decode(events: str, schema: type[Result]) -> Result:
                 if (kind == "item.completed" and item["type"] == "agent_message"
                         and item.get("phase") in (None, "final_answer")):
                     final = item["text"]
-        if not complete or not final:
+        if not complete or not isinstance(final, str) or not final:
             raise CodexError("Сеанс Codex завершился без итогового ответа.")
     except (TypeError, KeyError, AttributeError, json.JSONDecodeError):
         raise CodexError("Нарушен формат событий Codex.") from None
-    # Only the role's final output can be corrected. Transport errors are terminal.
-    return schema.model_validate_json(final, strict=True)
+    # The workflow validates only the final message. Never retain the event stream.
+    return final
 
 
 class Codex:
@@ -117,7 +115,7 @@ class Codex:
         self._checked = True
         return ["Codex CLI: вход выполнен, параметры изоляции доступны, инструкции найдены."]
 
-    def generate(self, role: str, payload: dict, schema: type[Result]) -> Result:
+    def generate(self, role: str, payload: dict, schema: type[BaseModel]) -> str:
         if not self._checked:
             self.doctor()
         instructions = self._instructions(role)
@@ -139,4 +137,4 @@ class Codex:
                 args.extend(["--model", self.model])
             prompt = json.dumps(payload, ensure_ascii=False, allow_nan=False)
             events = _invoke([*args, "-"], cwd, self.timeout, prompt)
-        return _decode(events, schema)
+        return _decode(events)
