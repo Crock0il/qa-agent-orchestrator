@@ -1,7 +1,8 @@
 """Shared, versioned data contracts. No network or filesystem dependencies."""
+import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 IDs = Annotated[list[Text], Field(min_length=1)]
@@ -17,6 +18,12 @@ class Source(Record):
     title: Text
     text: Text
 
+    @property
+    def paragraphs(self) -> dict[str, str]:
+        """Address the original snapshot, keeping line breaks inside a paragraph."""
+        parts = re.split(r"\n(?:[ \t]*\n)+", self.text.replace("\r\n", "\n").replace("\r", "\n"))
+        return {f"P{i:02d}": part.strip() for i, part in enumerate(parts, 1)}
+
 
 class Finding(Record):
     severity: Literal["blocker", "warning"]
@@ -26,11 +33,41 @@ class Finding(Record):
     question: str
 
 
-class Review(Record):
+class Evidence(Record):
+    paragraph_id: Text
+    quote: Text
+
+
+class Requirement(Record):
+    id: Text
+    origin: Literal["original", "generated"]
+    statement: Text
+    evidence: Annotated[list[Evidence], Field(min_length=1)]
+
+
+class OtherParagraph(Record):
+    paragraph_id: Text
+    kind: Literal["heading", "context", "reference", "example", "unreviewed"]
+
+
+class ReviewBase(Record):
     decision: Literal["PASS", "BLOCKED"]
     summary: Text
-    requirement_ids: list[Text]
     findings: list[Finding]
+
+
+class LegacyReview(ReviewBase):
+    """Read-only display of snapshots saved before paragraph evidence was collected."""
+    requirement_ids: list[Text]
+
+
+class Review(ReviewBase):
+    registry: list[Requirement]
+    other_paragraphs: list[OtherParagraph]
+
+    @property
+    def requirement_ids(self) -> list[str]:
+        return [entry.id for entry in self.registry]
 
 
 class Task(Record):
@@ -40,6 +77,11 @@ class Task(Record):
     requirement_ids: IDs
     acceptance: IDs
     dependencies: list[Text]
+
+    @property
+    def criteria(self) -> dict[str, str]:
+        """IDs remain stable for the lifetime of this task snapshot."""
+        return {f"{self.id}/AC-{n:02d}": text for n, text in enumerate(self.acceptance, 1)}
 
 
 class Tasks(Record):
@@ -57,6 +99,7 @@ class Case(Record):
     kind: Literal["positive", "negative", "boundary"]
     requirement_ids: IDs
     task_ids: IDs
+    acceptance_ids: list[Text]
     preconditions: list[Text]
     steps: Annotated[list[Step], Field(min_length=1)]
 
@@ -91,7 +134,7 @@ class Event(Record):
 
 
 class Run(Record):
-    schema_version: Literal["1.0"] = "1.0"
+    schema_version: Literal["1.0", "1.1", "1.2"] = "1.2"
     run_id: Text
     mode: Literal["demo", "eval", "preview", "staged"]
     evaluation_id: str | None = None
@@ -100,7 +143,7 @@ class Run(Record):
     destination_fingerprint: str = ""
     status: Literal["RUNNING", "BLOCKED", "ERROR", "DRAFT", "JIRA_READY", "QASE_READY", "DONE", "UNCERTAIN"] = "RUNNING"
     gate: Literal["PASS", "BLOCKED", "PENDING"] = "PENDING"
-    review: Review | None = None
+    review: Review | LegacyReview | None = None
     tasks: list[Task] = Field(default_factory=list)
     cases: list[Case] = Field(default_factory=list)
     jira: dict[str, str] = Field(default_factory=dict)
@@ -108,3 +151,14 @@ class Run(Record):
     events: list[Event] = Field(default_factory=list)
     error: str = ""
     pending: Action | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_legacy_cases(cls, data):
+        # Version 1.0 did not record criterion links. Never infer them for old reports.
+        if isinstance(data, dict) and data.get("schema_version") == "1.0" and isinstance(data.get("cases"), list):
+            return {**data, "cases": [
+                {"acceptance_ids": [], **case} if isinstance(case, dict) else case
+                for case in data["cases"]
+            ]}
+        return data

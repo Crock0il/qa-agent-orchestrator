@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from copy import copy
 from hashlib import sha256
 from collections.abc import Callable
 from pathlib import Path
@@ -10,20 +11,28 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from diploma.contracts import Judgment, Run, Source
+from diploma.contracts import Judgment, Review, Run, Source
 from diploma.reports import markdown_text
 from diploma.storage import new_evaluation_id
-from diploma.workflow.checks import SECRET, clean_text
+from diploma.workflow.checks import check_design, check_review, require
 
 if TYPE_CHECKING:
     from diploma.workflow import Engine
 
 
+class ExpectedRule(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    origin: Literal["original", "generated"]
+    paragraphs: list[str] = Field(min_length=1)
+
+
 class Scenario(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    id: str = Field(pattern=r"^E0[1-6]$")
+    id: str = Field(pattern=r"^E[0-9]{2,}$")
     name: str = Field(min_length=1)
     gate: Literal["PASS", "BLOCKED"]
+    invalid_first_response: Literal["review", "tasks"] | None = None
+    expected_registry: dict[str, ExpectedRule] | None = None
     expected: list[str] = Field(min_length=1)
     forbidden: list[str] = Field(min_length=1)
 
@@ -31,14 +40,40 @@ class Scenario(BaseModel):
 class Dataset(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     version: str = Field(min_length=1)
-    cases: list[Scenario] = Field(min_length=6, max_length=6)
+    cases: list[Scenario] = Field(min_length=6)
 
 
 def _dataset(root: Path) -> Dataset:
     dataset = Dataset.model_validate_json((root / "evals/golden_dataset.json").read_bytes())
     if len({case.id for case in dataset.cases}) != len(dataset.cases):
         raise ValueError("Повторяется идентификатор сценария оценки.")
+    if not {"E01", "E03"}.issubset(case.id for case in dataset.cases):
+        raise ValueError("В наборе отсутствуют входы демонстрации E01 и E03.")
     return dataset
+
+
+class _CorrectionProbe:
+    """Replace only the selected role's first response inside one evaluation."""
+
+    def __init__(self, delegate, role: str):
+        self.delegate = delegate
+        self.model = delegate.model
+        self.role = role
+        self.calls = 0
+        self.received_feedback = False
+
+    def generate(self, role, payload, schema):
+        if role == self.role:
+            self.calls += 1
+            if self.calls == 1:
+                if role == "tasks":
+                    return schema.model_validate({"tasks": []})
+                return schema.model_validate({
+                    "decision": "BLOCKED", "summary": "Реестр требований неполон.",
+                    "registry": [], "other_paragraphs": [], "findings": [],
+                })
+            self.received_feedback = bool(payload.get("correction", {}).get("feedback"))
+        return self.delegate.generate(role, payload, schema)
 
 
 def _save_json(path: Path, data: dict) -> None:
@@ -74,6 +109,9 @@ def _markdown(report: dict) -> str:
         )
     for row in report["results"]:
         lines.extend(["", f"## {row['id']} · {row['name']} · {row['status']}", ""])
+        if row.get("invalid_first_response"):
+            lines.append(f"Первый ответ роли `{row['invalid_first_response']}` с ошибкой задан сценарием. "
+                         "Доработку выполняет Codex.\n")
         if row.get("error"):
             lines.append(row["error"])
         for check in row.get("failures", []):
@@ -84,11 +122,12 @@ def _markdown(report: dict) -> str:
 
 
 def _source(root: Path, case_id: str, version: str) -> Source:
+    text = (root / "evals/inputs" / f"{case_id}.md").read_text(encoding="utf-8")
     return Source(
         page_id=case_id,
         version=version,
-        title="Оформление заказа в интернет-магазине",
-        text=(root / "evals/inputs" / f"{case_id}.md").read_text(encoding="utf-8"),
+        title=text.splitlines()[0].lstrip("# "),
+        text=text,
     )
 
 
@@ -106,6 +145,20 @@ def _check_flow(case: Scenario, run: Run) -> list[str]:
     if run.gate != case.gate:
         failures.append(f"Ожидалось решение {case.gate}, получено {run.gate}.")
     stages = [event.stage for event in run.events]
+    try:
+        if case.gate == "BLOCKED":
+            check_review(run)
+        else:
+            check_design(run)
+    except ValueError as exc:
+        failures.append(markdown_text(str(exc)))
+    if case.expected_registry is not None:
+        actual = None
+        if isinstance(run.review, Review):
+            actual = {r.id: (r.origin, {e.paragraph_id for e in r.evidence}) for r in run.review.registry}
+        expected = {key: (rule.origin, set(rule.paragraphs)) for key, rule in case.expected_registry.items()}
+        if actual != expected:
+            failures.append("Состав реестра, происхождение ID или ссылки на абзацы отличаются от эталона.")
     if case.gate == "BLOCKED":
         if run.status != "BLOCKED" or "gate" not in stages:
             failures.append("Нет подтверждения остановки при блокере.")
@@ -129,13 +182,6 @@ def _check_flow(case: Scenario, run: Run) -> list[str]:
             or any(not key.startswith(prefix) or not key[len(prefix):].isdigit() for key in ids.values())
         ):
             failures.append(f"Неполное или неверное соответствие учебных ID {prefix} объектам.")
-    expected_ids = {"CHK-01", "CHK-02", "CHK-03", "DLV-01", "DLV-02", "DSC-01", "DSC-02"}
-    for items in (run.tasks, run.cases):
-        if {ref for item in items for ref in item.requirement_ids} != expected_ids:
-            failures.append("Покрытие не соответствует семи исходным правилам.")
-            break
-    if {task for test in run.cases for task in test.task_ids} != {task.id for task in run.tasks}:
-        failures.append("Нарушена связь задач и тест-кейсов.")
     return failures
 
 
@@ -145,26 +191,37 @@ def _evaluate_case(root: Path, engine: Engine, case: Scenario, version: str, eva
     try:
         source = _source(root, case.id, version)
         step = "запуск агентов"
-        run = engine.analyze(source, mode="eval", evaluation_id=eval_id)
+        worker = engine
+        probe = None
+        if case.invalid_first_response:
+            row["invalid_first_response"] = case.invalid_first_response
+            probe = _CorrectionProbe(engine.model, case.invalid_first_response)
+            worker = copy(engine)  # Keep the original engine untouched for the judge and other cases.
+            worker.model = probe
+        run = worker.analyze(source, mode="eval", evaluation_id=eval_id)
         row.update(run_id=run.run_id, gate=run.gate)
         if run.status in {"ERROR", "UNCERTAIN", "RUNNING"}:
             row["error"] = "Процесс не завершён. Подробности в отчёте запуска."
             return row
         row["failures"] = _check_flow(case, run)
+        if probe:
+            corrections = [e for e in run.events if e.stage == "correction" and e.detail.startswith(probe.role + " ·")]
+            if probe.calls != 2 or not probe.received_feedback or len(corrections) != 1:
+                row["failures"].append("Не подтверждена одна доработка с замечаниями для ответственной роли.")
         expected = {f"EX{i}": value for i, value in enumerate(case.expected, 1)}
         forbidden = {f"FB{i}": value for i, value in enumerate(case.forbidden, 1)}
-        payload = {"expected": expected, "forbidden": forbidden, "run": run.model_dump(mode="json")}
+        payload = {"expected": expected, "forbidden": forbidden, "run": run.model_dump(mode="json"),
+                   "paragraphs": run.source.paragraphs}
         step = "вызов модели-судьи"
-        with engine.busy(f"Модель-судья оценивает сценарий {case.id}…"):
-            judgment = engine.model.generate("judge", payload, Judgment)
-        if SECRET.search(clean_text(judgment.model_dump_json())):
-            row["error"] = "Ответ судьи отклонён проверкой безопасности."
-            return row
+
+        def verify(judgment: Judgment):
+            ids = [entry.id for entry in judgment.criteria]
+            require(len(set(ids)) == len(ids) and set(ids) == expected.keys() | forbidden.keys(),
+                    "Судья пропустил, повторил или добавил критерий.")
+
+        judgment = engine.generate_checked(run, "judge", payload, Judgment, verify)
         row["judgment"] = judgment.model_dump(mode="json")
         by_id = {entry.id: entry for entry in judgment.criteria}
-        if len(by_id) != len(judgment.criteria) or set(by_id) != expected.keys() | forbidden.keys():
-            row["error"] = "Судья пропустил, повторил или добавил критерий."
-            return row
         row["evidence"] = [
             f"{key} · {'PASS' if by_id[key].passed else 'FAIL'} · {by_id[key].evidence}"
             for key in (*expected, *forbidden)

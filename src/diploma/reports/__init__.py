@@ -3,10 +3,12 @@ import html
 import re
 import unicodedata
 
-from diploma.contracts import Run
+from diploma.contracts import Review, Run
 
 KINDS = {"positive": "Позитивный", "negative": "Негативный", "boundary": "Граничный"}
 SEVERITIES = {"warning": "Предупреждение", "blocker": "Блокирующее замечание"}
+PARAGRAPH_KINDS = {"heading": "Заголовок", "context": "Контекст", "reference": "Ссылка",
+                   "example": "Пример", "unreviewed": "Проверка безопасности остановила анализ"}
 
 
 def markdown_text(value: str) -> str:
@@ -52,6 +54,26 @@ def markdown(run: Run) -> str:
             lines.append(f"- **{SEVERITIES[finding.severity]}**{refs} — {markdown_text(finding.message)}")
             if finding.question:
                 lines.append(f"  - {markdown_text(finding.question)}")
+        if isinstance(run.review, Review):
+            lines.extend(["", "## Реестр требований", ""])
+            if run.review.registry:
+                lines.extend(["| ID | Происхождение | Требование | Абзац и цитата |", "| --- | --- | --- | --- |"])
+                for entry in run.review.registry:
+                    origin = "Из источника" if entry.origin == "original" else "Присвоен"
+                    quotes = "<br>".join(f"{markdown_text(e.paragraph_id)} · {markdown_text(e.quote)}"
+                                         for e in entry.evidence)
+                    lines.append(f"| {markdown_text(entry.id)} | {origin} | {markdown_text(entry.statement)} | {quotes} |")
+            else:
+                lines.append("Реестр пуст.")
+            if run.review.other_paragraphs:
+                lines.extend(["", "### Остальные абзацы", ""])
+                paragraphs = source.paragraphs
+                unsafe = any(f.category == "injection" for f in run.review.findings)
+                for item in run.review.other_paragraphs:
+                    label = f"- {markdown_text(item.paragraph_id)} · {PARAGRAPH_KINDS[item.kind]}"
+                    if not unsafe and item.kind != "unreviewed":
+                        label += " · " + markdown_text(paragraphs.get(item.paragraph_id, ""))
+                    lines.append(label)
         if run.tasks or run.cases:
             lines.extend(["", "## Покрытие", "", "| Правило | Задачи и Jira | Кейсы и Qase |",
                           "| --- | --- | --- |"])
@@ -68,15 +90,24 @@ def markdown(run: Run) -> str:
             "", f"Зависимости — {_refs(task.dependencies, run.jira)}",
             "", markdown_text(task.description), "", "**Критерии приёмки**", "",
         ])
-        lines.extend(f"- {markdown_text(item)}" for item in task.acceptance)
+        if run.schema_version == "1.0":
+            lines.extend(f"- {markdown_text(item)}" for item in task.acceptance)
+        else:
+            for key, text in task.criteria.items():
+                linked = [case.id for case in run.cases if key in case.acceptance_ids]
+                lines.append(f"- **{markdown_text(key)}** · {markdown_text(text)}")
+                if run.cases:
+                    lines.append(f"  - Кейсы — {_refs(linked, run.qase)}")
     if run.cases:
         lines.extend(["", "## Тестовая модель", "", "Тест-кейсы спроектированы, исполнение не проводилось."])
     for case in run.cases:
         lines.extend([
             "", f"### {_refs([case.id], run.qase)} · {markdown_text(case.title)}", "",
             f"{KINDS[case.kind]} · {_refs(case.requirement_ids)} · {_refs(case.task_ids, run.jira)}",
-            "", "**Предусловия**", "",
         ])
+        if case.acceptance_ids:
+            lines.extend(["", f"Критерии приёмки — {_refs(case.acceptance_ids)}"])
+        lines.extend(["", "**Предусловия**", ""])
         lines.extend([f"- {markdown_text(p)}" for p in case.preconditions] or ["—"])
         lines.extend(["", "| № | Действие | Ожидаемый результат |", "| ---: | --- | --- |"])
         for index, step in enumerate(case.steps, 1):

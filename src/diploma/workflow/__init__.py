@@ -6,14 +6,17 @@ import tomllib
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
+from typing import TypeVar
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from diploma.codex import Codex
 from diploma.contracts import Action, Design, Event, Review, Run, Source, Tasks
 from diploma.storage import Store, new_evaluation_id, new_id, now
-from .checks import (SECRET, check_design, check_review, check_tasks, clean_text,
+from .checks import (SECRET, check_design, check_handoff, check_review, check_tasks, clean_text,
                      injection, passes, require, security_stop)
+
+Result = TypeVar("Result", bound=BaseModel)
 
 
 def safe_error(exc: Exception) -> str:
@@ -22,6 +25,18 @@ def safe_error(exc: Exception) -> str:
     if isinstance(exc, (ValueError, RuntimeError)) and not SECRET.search(str(exc)):
         return str(exc)[:500]
     return f"Ошибка обработки ({type(exc).__name__}). Проверьте конфигурацию и доступ."
+
+
+def _feedback(exc: ValueError) -> str:
+    if not isinstance(exc, ValidationError):
+        return safe_error(exc)
+    # Never echo rejected values, arbitrary extra keys or raw model output.
+    issues = []
+    for error in exc.errors(include_input=False, include_context=False, include_url=False)[:5]:
+        loc = error["loc"][:-1] if error["type"] == "extra_forbidden" else error["loc"]
+        path = ".".join(map(str, loc)) or "JSON"
+        issues.append(f"{path} ({error['type']})")
+    return "Проверьте структуру ответа — " + ", ".join(issues)
 
 
 class Engine:
@@ -66,23 +81,71 @@ class Engine:
         self._record(run, "error", run.error)
         return run
 
-    def _generate(self, role, data, schema):
+    def generate_checked(self, run: Run, role: str, data: dict, schema: type[Result],
+                         validate: Callable[[Result], None]) -> Result:
+        """Check a candidate before saving it. Only invalid role output gets one retry."""
         labels = {
             "review": "Codex анализирует требования…",
             "tasks": "Codex готовит черновики задач для Jira…",
             "design": "Codex готовит тест-кейсы для Qase и матрицу покрытия…",
+            "judge": f"Модель-судья оценивает сценарий {run.source.page_id}…",
         }
-        with self.busy(labels[role]):
-            result = self.model.generate(role, data, schema)
-        require(not SECRET.search(clean_text(result.model_dump_json())), "Ответ содержит секрет. Обработка остановлена.")
-        return result
+        payload = data
+        for attempt in (1, 2):
+            result = None
+            try:
+                with self.busy(labels[role]):
+                    result = self.model.generate(role, payload, schema)
+            except ValidationError as exc:
+                feedback = _feedback(exc)
+            else:
+                require(not SECRET.search(clean_text(result.model_dump_json())),
+                        "Ответ содержит секрет. Обработка остановлена.")
+                try:
+                    validate(result)
+                except ValueError as exc:
+                    feedback = _feedback(exc)
+                else:
+                    return result
+            if attempt == 2:
+                break
+            self._record(run, "correction", f"{role} · Возврат на доработку. {feedback}")
+            correction: dict = {"feedback": feedback}
+            if result is not None:
+                correction["previous"] = result.model_dump(mode="json")
+            payload = {**data, "correction": correction}
+        raise ValueError(f"{role} · Повторная проверка не пройдена. {feedback}")
+
+    def _review_source(self, run: Run) -> Review:
+        if injection(run.source):
+            review = security_stop(run.source)
+            check_review(run.model_copy(update={"review": review}))
+            return review
+
+        blocked = False
+
+        def verify(review: Review):
+            nonlocal blocked
+            candidate = run.model_copy(update={"review": review})
+            # Repair invalid references without letting a retry lift a safety stop.
+            if not passes(candidate):
+                blocked = True
+            elif blocked:
+                raise ValueError("Исправление реестра не может снять ранее выявленный блокер.")
+            check_review(candidate)
+
+        source = run.source.model_dump(exclude={"text"})
+        source["paragraphs"] = run.source.paragraphs
+        return self.generate_checked(run, "review", {"source": source}, Review, verify)
 
     def _design(self, run: Run):
         check_tasks(run)
         self._record(run, "design", "Проектирование тестов и матрицы покрытия")
         data = run.model_dump(mode="json", include={"source", "review", "tasks", "jira"})
-        run.cases = self._generate("design", data, Design).cases
-        check_design(run)
+        data["acceptance_criteria"] = {key: value for task in run.tasks for key, value in task.criteria.items()}
+        result = self.generate_checked(run, "design", data, Design,
+                                       lambda d: check_design(run.model_copy(update={"cases": d.cases})))
+        run.cases = result.cases
 
     def _simulate(self, run: Run, target: str):
         """Deterministic local responses. This route never instantiates a live client."""
@@ -97,7 +160,7 @@ class Engine:
             self._record(run, target, f"Имитация {target} · {item.id} → {keys[item.id]}")
 
     def live(self, page_id: str, staged: bool = False) -> Run:
-        require(bool(re.fullmatch(r"[0-9]+", page_id)), "Нужен цифровой ID страницы Confluence.")
+        require(bool(re.fullmatch(r"[1-9][0-9]*", page_id)), "Нужен цифровой ID страницы Confluence без ведущих нулей.")
         with self.busy("Читаю требования из Confluence…"):
             source = self.services().read(page_id)
         require(source.page_id == page_id, "Получена другая страница Confluence.")
@@ -111,25 +174,23 @@ class Engine:
         if mode == "eval":
             run.evaluation_id = evaluation_id or new_evaluation_id()
         if mode in {"preview", "staged"}:
-            run.destination_fingerprint = self.services().destination_fingerprint()
+            run.destination_fingerprint = self.services().destination_fingerprint(source.page_id)
         self._record(run, "source", f"{run.run_id} · Источник {source.page_id}, версия {source.version}")
         try:
             self._record(run, "review", "Проверка безопасности и анализ требований")
-            if injection(source):
-                run.review = security_stop(source)
-            else:
-                run.review = self._generate("review", {"source": source.model_dump()}, Review)
+            run.review = self._review_source(run)
             if not passes(run):
                 run.status = run.gate = "BLOCKED"
                 self._record(run, "gate", "Quality Gate · BLOCKED. Проектирование остановлено.")
                 return run
-            check_review(run)
             run.gate = "PASS"
             self._record(run, "gate", "Quality Gate · PASS")
+            check_handoff(run)
             self._record(run, "tasks", "Проектирование задач разработки")
             data = run.model_dump(mode="json", include={"source", "review"})
-            run.tasks = self._generate("tasks", data, Tasks).tasks
-            check_tasks(run)
+            result = self.generate_checked(run, "tasks", data, Tasks,
+                                           lambda t: check_tasks(run.model_copy(update={"tasks": t.tasks})))
+            run.tasks = result.tasks
             if mode == "eval":
                 self._simulate(run, "jira")
             if mode != "staged":
@@ -146,8 +207,8 @@ class Engine:
 
     def _plan(self, run: Run, target: str) -> list[Action]:
         live = self.services()
-        require(run.destination_fingerprint == live.destination_fingerprint(),
-                "Настройки учебных проектов изменены. Восстановите их или выполните новый анализ.")
+        require(run.destination_fingerprint == live.destination_fingerprint(run.source.page_id),
+                "Изменились источник или настройки учебных проектов. Проверьте их или выполните новый анализ.")
         require(live.read(run.source.page_id) == run.source,
                 "Страница изменена. Повторите анализ перед отправкой.")
         actions = live.prepare(target, run)

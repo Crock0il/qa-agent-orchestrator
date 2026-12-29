@@ -2,6 +2,7 @@
 [atlassian]
 site = "https://your-study-site.atlassian.net"
 space = "SHOP"
+# Для doctor укажите одну доступную страницу. Анализ принимает любой ID из этого пространства.
 page_id = "123456"
 project = "SHOP"
 issue_type = "Task"

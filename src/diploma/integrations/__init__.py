@@ -10,7 +10,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from diploma.contracts import Action, Run, Source
+from diploma.contracts import Action, Review, Run, Source
 from .transport import Transport, TOOLS
 
 
@@ -56,9 +56,9 @@ class LiveServices:
             atlassian[prefix + "_API_TOKEN"] = values["ATLASSIAN_API_TOKEN"]
         self.mcp = Transport(root, {"atlassian": atlassian, "qase": {"QASE_API_TOKEN": values["QASE_API_TOKEN"]}})
 
-    def destination_fingerprint(self) -> str:
-        # Bind the complete study scope across CLI invocations, excluding credentials.
-        scope = [self.at.model_dump(), self.qa.model_dump()]
+    def destination_fingerprint(self, page_id: str) -> str:
+        # Keep the original fingerprint format, binding the actual source, not the doctor probe.
+        scope = [self.at.model_dump() | {"page_id": page_id}, self.qa.model_dump()]
         return hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
 
     def close(self):
@@ -82,18 +82,20 @@ class LiveServices:
             raise RuntimeError("Не удалось проверить учебный набор Qase")
         if "steps" not in self.mcp.schema("qase", "qase_case_create").get("properties", {}):
             raise RuntimeError("Инструмент Qase не поддерживает шаги")
-        return [f"Confluence — версия {page.version}", f"Jira — {self.at.project}, тип {self.at.issue_type}",
+        return [f"Confluence — проверочная страница {page.page_id}, версия {page.version}",
+                f"Jira — {self.at.project}, тип {self.at.issue_type}",
                 f"Qase — {self.qa.project}, набор {self.qa.suite_id}. Права записи не проверялись."]
 
     def read(self, page_id: str) -> Source:
-        if page_id != self.at.page_id:
-            raise ValueError("Страница отсутствует в списке разрешённых источников")
+        if not re.fullmatch(r"[1-9][0-9]*", page_id):
+            raise ValueError("Нужен цифровой ID страницы Confluence без ведущих нулей.")
         response = self.mcp.call("confluence_get_page", page_id=page_id, include_metadata=True,
                                  convert_to_markdown=True)
         try:
             page = response["metadata"]
-            if (str(page["id"]) != page_id or page["space"]["key"] != self.at.space
-                    or not str(page["version"]).isdigit()):
+            if page["space"]["key"] != self.at.space:
+                raise RuntimeError("Страница находится вне настроенного пространства Confluence.")
+            if str(page["id"]) != page_id or not str(page["version"]).isdigit():
                 raise ValueError
             return Source(page_id=page_id, version=str(page["version"]),
                           title=page["title"], text=page["content"]["value"])
@@ -109,10 +111,14 @@ class LiveServices:
 
     def prepare(self, target: str, run: Run) -> list[Action]:
         dest = self._destination(target)
-        if run.mode not in ("preview", "staged") or run.gate != "PASS" or run.source.page_id != self.at.page_id:
+        if (run.mode not in ("preview", "staged") or run.gate != "PASS"
+                or run.destination_fingerprint != self.destination_fingerprint(run.source.page_id)):
             raise ValueError("Источник или состояние запуска не разрешает подготовку записи")
         actions = []
         source = f"{self.at.site}/wiki/pages/viewpage.action?pageId={run.source.page_id}"
+        if not isinstance(run.review, Review):
+            raise ValueError("Для подготовки пакета нужен новый анализ с реестром требований.")
+        registry = {rule.id: rule for rule in run.review.registry}
         for item in (run.tasks if target == "jira" else run.cases):
             # External marker survives CLI restarts. A changed revision is a new proposal.
             identity = [source, run.source.version, dest, item.id]
@@ -121,9 +127,15 @@ class LiveServices:
             if len(title) > 255:
                 raise ValueError("Заголовок с идентификатором превышает 255 символов")
             refs = f"Источник — {source} (версия {run.source.version})\nТребования — {', '.join(item.requirement_ids)}"
+            for key in item.requirement_ids:
+                rule = registry[key]
+                if rule.origin == "generated":
+                    paragraphs = ", ".join(dict.fromkeys(e.paragraph_id for e in rule.evidence))
+                    refs += f"\n{key} (присвоен, {paragraphs}) — {rule.statement}"
             if target == "jira":
                 tool = "jira_create_issue"
-                body = [item.description, "", "Критерии приёмки", *("- " + v for v in item.acceptance)]
+                body = [item.description, "", "Критерии приёмки",
+                        *(f"- {key} — {text}" for key, text in item.criteria.items())]
                 if item.dependencies:
                     body.append("Зависимости — " + ", ".join(item.dependencies))
                 args = dict(project_key=self.at.project, issue_type=self.at.issue_type,
@@ -134,7 +146,8 @@ class LiveServices:
                 if not all(re.fullmatch(self.at.project + r"-[1-9][0-9]*", key) for key in keys):
                     raise ValueError("Отсутствуют подтверждённые ключи учебных задач Jira")
                 args = dict(code=self.qa.project, suite_id=self.qa.suite_id, title=title,
-                            description=refs + "\nJira — " + ", ".join(keys),
+                            description=refs + "\nJira — " + ", ".join(keys)
+                            + "\nКритерии приёмки — " + ", ".join(item.acceptance_ids),
                             preconditions="\n".join(item.preconditions), steps_type="classic",
                             steps=[{"action": s.action, "expected_result": s.expected} for s in item.steps])
             actions.append(Action(target=target, local_id=item.id, destination=dest, arguments=args,

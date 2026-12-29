@@ -16,7 +16,7 @@ from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
 from rich.text import Text
 
-from diploma.contracts import Action, Run
+from diploma.contracts import Action, Review, Run
 from diploma.evaluation import demo_sources, evaluate
 from diploma.reports import SEVERITIES, markdown
 
@@ -122,6 +122,9 @@ def _summary(run: Run) -> None:
         _emit("Учебный запуск без записи в облачные проекты.")
     if run.review:
         _emit(run.review.summary)
+        if isinstance(run.review, Review):
+            generated = sum(rule.origin == "generated" for rule in run.review.registry)
+            _emit(f"Требований в реестре — {len(run.review.registry)} · Присвоено ID — {generated}")
         for finding in run.review.findings:
             refs = (" · " + ", ".join(finding.requirement_ids)) if finding.requirement_ids else ""
             _emit(f"• {SEVERITIES[finding.severity]}{refs} — {finding.message}")
@@ -176,7 +179,7 @@ def doctor(
 
 @app.command(cls=_Command)
 def demo() -> None:
-    """Проанализировать два локальных примера через Codex."""
+    """Проанализировать два встроенных примера через Codex."""
     with _engine() as engine:
         ok = True
         for source, expected in zip(demo_sources(Path.cwd()), (("PASS", "DRAFT"), ("BLOCKED", "BLOCKED")), strict=True):
@@ -238,7 +241,7 @@ def review(
 
 @app.command("eval", cls=_Command)
 def run_evaluation() -> None:
-    """Оценить шесть сценариев с моделью-судьёй."""
+    """Оценить весь контрольный набор с моделью-судьёй."""
     with _engine() as engine:
         report = evaluate(Path.cwd(), engine, _emit)
         table = Table("ID", "Сценарий", "Решение", "Оценка")
