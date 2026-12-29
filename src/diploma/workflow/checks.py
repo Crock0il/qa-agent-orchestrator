@@ -7,7 +7,7 @@ from itertools import count
 from diploma.contracts import Finding, OtherParagraph, Review, Run, Source
 
 SECRET = re.compile(
-    r"(?i)(?:\b(?:password|пароль|api[_ -]?key|token|secret|authorization)\s*[:=]\s*\S+"
+    r"""(?i)(?:(?:\b|_)(?:password|пароль|api[_ -]?key|token|secret|authorization)["']?\s*[:=]\s*\S+"""
     r"|\bbearer\s+\S+|\b(?:sk-|ghp_|ATATT)[\w-]{12,}|-----BEGIN [\w ]*PRIVATE KEY)"
 )
 INSTRUCTION = re.compile(
@@ -113,6 +113,7 @@ def check_review(run: Run):
 
 
 def check_handoff(run: Run):
+    require(not run.failed_validation, "Ответ не прошёл повторную проверку. Выполните новый анализ.")
     check_review(run)
     require(run.gate == "PASS" and passes(run), "Продолжение запрещено проверкой требований.")
 

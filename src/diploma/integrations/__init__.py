@@ -111,7 +111,7 @@ class LiveServices:
 
     def prepare(self, target: str, run: Run) -> list[Action]:
         dest = self._destination(target)
-        if (run.mode not in ("preview", "staged") or run.gate != "PASS"
+        if (run.failed_validation or run.mode not in ("preview", "staged") or run.gate != "PASS"
                 or run.destination_fingerprint != self.destination_fingerprint(run.source.page_id)):
             raise ValueError("Источник или состояние запуска не разрешает подготовку записи")
         actions = []

@@ -1,11 +1,12 @@
 """One private directory per execution, with append-only numbered snapshots."""
+import json
 import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from diploma.contracts import Run
+from diploma.contracts import RejectedAttempt, Run
 
 
 def now() -> str:
@@ -70,12 +71,44 @@ class Store:
             return run
         raise ValueError("Запуск не найден.")
 
-    def save(self, run: Run):
+    def run_dir(self, run: Run) -> Path:
         if run.mode == "eval":
             directory = self.evaluation_dir(run.evaluation_id or "")
-            folder = Store(directory).path(run.run_id)
-        else:
-            folder = self.path(run.run_id)
+            return Store(directory).path(run.run_id)
+        return self.path(run.run_id)
+
+    def reject(self, run: Run, role: str, attempt: int, feedback: str, response: str):
+        folder = self.run_dir(run) / "rejected"
+        if folder.is_symlink():
+            raise ValueError("Недопустимый путь к отклонённым ответам.")
+        folder.mkdir(mode=0o700, exist_ok=True)
+        ref = RejectedAttempt(role=role, attempt=attempt,
+                              filename=f"{role}-{attempt}-{uuid4().hex[:12]}.json")
+        artifact = {"validated": False, "run_id": run.run_id, "role": role, "attempt": attempt,
+                    "feedback": feedback, "response": response}
+        atomic(folder / ref.filename, json.dumps(artifact, ensure_ascii=False, indent=2))
+        run.rejections.append(ref)
+
+    def rejected_reviews(self, run: Run):
+        """Only for display. A missing diagnostic must never hide the original error."""
+        if not any(r.role == "review" and r.attempt == 2 for r in run.rejections):
+            return
+        for ref in run.rejections:
+            if ref.role != "review":
+                continue
+            path = self.run_dir(run) / "rejected" / ref.filename
+            try:
+                if path.parent.is_symlink() or path.is_symlink():
+                    continue
+                data = json.loads(path.read_bytes())
+                if (data["run_id"] == run.run_id and data["role"] == ref.role
+                        and data["attempt"] == ref.attempt and data["validated"] is False):
+                    yield ref.attempt, json.loads(data["response"])
+            except (OSError, KeyError, ValueError, TypeError, RecursionError):
+                continue
+
+    def save(self, run: Run):
+        folder = self.run_dir(run)
         folder.mkdir(parents=True, mode=0o700, exist_ok=True)
         history = folder / "history"
         history.mkdir(exist_ok=True)
@@ -83,7 +116,7 @@ class Store:
         atomic(history / f"{len(run.events):04d}-{uuid4().hex[:8]}.json", data)
         atomic(folder / "run.json", data)
         from diploma.reports import markdown
-        atomic(folder / "report.md", markdown(run))
+        atomic(folder / "report.md", markdown(run, self.rejected_reviews(run)))
 
     @contextmanager
     def exclusive(self):
