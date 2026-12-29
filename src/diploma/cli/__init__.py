@@ -16,7 +16,7 @@ from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
 from rich.text import Text
 
-from diploma.contracts import Action, Run
+from diploma.contracts import Action, Review, Run
 from diploma.evaluation import demo_sources, evaluate
 from diploma.reports import SEVERITIES, markdown
 
@@ -122,6 +122,9 @@ def _summary(run: Run) -> None:
         _emit("Учебный запуск без записи в облачные проекты.")
     if run.review:
         _emit(run.review.summary)
+        if isinstance(run.review, Review):
+            generated = sum(rule.origin == "generated" for rule in run.review.registry)
+            _emit(f"Требований в реестре — {len(run.review.registry)} · Присвоено ID — {generated}")
         for finding in run.review.findings:
             refs = (" · " + ", ".join(finding.requirement_ids)) if finding.requirement_ids else ""
             _emit(f"• {SEVERITIES[finding.severity]}{refs} — {finding.message}")

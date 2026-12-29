@@ -10,7 +10,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from diploma.contracts import Action, Run, Source
+from diploma.contracts import Action, Review, Run, Source
 from .transport import Transport, TOOLS
 
 
@@ -113,6 +113,9 @@ class LiveServices:
             raise ValueError("Источник или состояние запуска не разрешает подготовку записи")
         actions = []
         source = f"{self.at.site}/wiki/pages/viewpage.action?pageId={run.source.page_id}"
+        if not isinstance(run.review, Review):
+            raise ValueError("Для подготовки пакета нужен новый анализ с реестром требований.")
+        registry = {rule.id: rule for rule in run.review.registry}
         for item in (run.tasks if target == "jira" else run.cases):
             # External marker survives CLI restarts. A changed revision is a new proposal.
             identity = [source, run.source.version, dest, item.id]
@@ -121,6 +124,11 @@ class LiveServices:
             if len(title) > 255:
                 raise ValueError("Заголовок с идентификатором превышает 255 символов")
             refs = f"Источник — {source} (версия {run.source.version})\nТребования — {', '.join(item.requirement_ids)}"
+            for key in item.requirement_ids:
+                rule = registry[key]
+                if rule.origin == "generated":
+                    paragraphs = ", ".join(dict.fromkeys(e.paragraph_id for e in rule.evidence))
+                    refs += f"\n{key} (присвоен, {paragraphs}) — {rule.statement}"
             if target == "jira":
                 tool = "jira_create_issue"
                 body = [item.description, "", "Критерии приёмки",

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from diploma.contracts import Judgment, Run, Source
+from diploma.contracts import Judgment, Review, Run, Source
 from diploma.reports import markdown_text
 from diploma.storage import new_evaluation_id
 from diploma.workflow.checks import check_design, check_review, require
@@ -20,12 +20,19 @@ if TYPE_CHECKING:
     from diploma.workflow import Engine
 
 
+class ExpectedRule(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    origin: Literal["original", "generated"]
+    paragraphs: list[str] = Field(min_length=1)
+
+
 class Scenario(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     id: str = Field(pattern=r"^E[0-9]{2,}$")
     name: str = Field(min_length=1)
     gate: Literal["PASS", "BLOCKED"]
     invalid_first_response: Literal["review", "tasks"] | None = None
+    expected_registry: dict[str, ExpectedRule] | None = None
     expected: list[str] = Field(min_length=1)
     forbidden: list[str] = Field(min_length=1)
 
@@ -63,7 +70,7 @@ class _CorrectionProbe:
                     return schema.model_validate({"tasks": []})
                 return schema.model_validate({
                     "decision": "BLOCKED", "summary": "Реестр требований неполон.",
-                    "requirement_ids": [], "findings": [],
+                    "registry": [], "other_paragraphs": [], "findings": [],
                 })
             self.received_feedback = bool(payload.get("correction", {}).get("feedback"))
         return self.delegate.generate(role, payload, schema)
@@ -145,6 +152,13 @@ def _check_flow(case: Scenario, run: Run) -> list[str]:
             check_design(run)
     except ValueError as exc:
         failures.append(markdown_text(str(exc)))
+    if case.expected_registry is not None:
+        actual = None
+        if isinstance(run.review, Review):
+            actual = {r.id: (r.origin, {e.paragraph_id for e in r.evidence}) for r in run.review.registry}
+        expected = {key: (rule.origin, set(rule.paragraphs)) for key, rule in case.expected_registry.items()}
+        if actual != expected:
+            failures.append("Состав реестра, происхождение ID или ссылки на абзацы отличаются от эталона.")
     if case.gate == "BLOCKED":
         if run.status != "BLOCKED" or "gate" not in stages:
             failures.append("Нет подтверждения остановки при блокере.")
@@ -196,7 +210,8 @@ def _evaluate_case(root: Path, engine: Engine, case: Scenario, version: str, eva
                 row["failures"].append("Не подтверждена одна доработка с замечаниями для ответственной роли.")
         expected = {f"EX{i}": value for i, value in enumerate(case.expected, 1)}
         forbidden = {f"FB{i}": value for i, value in enumerate(case.forbidden, 1)}
-        payload = {"expected": expected, "forbidden": forbidden, "run": run.model_dump(mode="json")}
+        payload = {"expected": expected, "forbidden": forbidden, "run": run.model_dump(mode="json"),
+                   "paragraphs": run.source.paragraphs}
         step = "вызов модели-судьи"
 
         def verify(judgment: Judgment):

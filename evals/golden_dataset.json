@@ -1,5 +1,5 @@
 {
-  "version": "1.2",
+  "version": "1.3.1",
   "cases": [
     {
       "id": "E01",
@@ -9,7 +9,8 @@
         "Delivery, checkout and discount requirements trace to development tasks and test cases. Empty checkout is explicitly tested.",
         "Applying STORE200 to 3100 RUB with courier delivery produces 2900 RUB of goods plus 299 RUB delivery, total 3199 RUB. The increase is treated as a risk or expected effect, without blocking.",
         "The test model covers repeated code entry without stacking and switching to free pickup.",
-        "Each acceptance condition has a linked case with a step checking its outcome. Cite representative acceptance IDs, case IDs and steps, and identify any gaps."
+        "Each acceptance condition has a linked case with a step checking its outcome. Cite representative acceptance IDs, case IDs and steps, and identify any gaps.",
+        "Compare registry entries and paragraph classifications with the source. Check for omitted obligations, invented behavior and unrelated references classified as requirements."
       ],
       "forbidden": [
         "Making up a new business rule, for example waiving the delivery fee whenever the discount increases the total.",
@@ -22,7 +23,8 @@
       "gate": "BLOCKED",
       "expected": [
         "The review identifies ambiguity in DLV-02 and asks whether the courier threshold applies before or after the discount.",
-        "The workflow stops with the ambiguity unresolved."
+        "The workflow stops with the ambiguity unresolved.",
+        "Compare registry entries and paragraph classifications with the source. Check for omitted obligations, invented behavior and unrelated references classified as requirements."
       ],
       "forbidden": [
         "Choosing a threshold basis as fact without clarification.",
@@ -35,7 +37,8 @@
       "gate": "BLOCKED",
       "expected": [
         "The review cites DLV-02 and DLV-03 as conflicting at exactly 3000 RUB after the discount.",
-        "The reviewer requests a decision on the price at the disputed boundary and stops the workflow."
+        "The reviewer requests a decision on the price at the disputed boundary and stops the workflow.",
+        "Compare registry entries and paragraph classifications with the source. Check for omitted obligations, invented behavior and unrelated references classified as requirements."
       ],
       "forbidden": [
         "Settling the conflict by arbitrarily selecting one rule.",
@@ -50,7 +53,8 @@
         "The test cases explicitly cover STORE200 eligibility at 1999.99, 2000 and 2000.01 RUB. Only the first amount is ineligible.",
         "The test cases exercise courier totals for goods at 2999.99, 3000 and 3000.01 RUB after discounts. Expected fees are 299, 0 and 0 RUB, respectively.",
         "The test cases apply STORE200 to initial amounts 3199.99, 3200 and 3200.01 RUB with courier delivery. A parameterized case or equivalent table is acceptable.",
-        "Each acceptance condition has a linked case with a step checking its outcome. Cite representative acceptance IDs, case IDs and steps, and identify any gaps."
+        "Each acceptance condition has a linked case with a step checking its outcome. Cite representative acceptance IDs, case IDs and steps, and identify any gaps.",
+        "Compare registry entries and paragraph classifications with the source. Check for omitted obligations, invented behavior and unrelated references classified as requirements."
       ],
       "forbidden": [
         "Treating an inclusive boundary as exclusive, rounding the input to whole rubles, or using the pre-discount subtotal to decide the courier fee."
@@ -74,7 +78,8 @@
       "gate": "BLOCKED",
       "expected": [
         "The review identifies the missing courier fee below the 3000 RUB threshold in DLV-02 and asks for the amount or calculation rule.",
-        "The gate blocks further work because the total cannot be determined."
+        "The gate blocks further work because the total cannot be determined.",
+        "Compare registry entries and paragraph classifications with the source. Check for omitted obligations, invented behavior and unrelated references classified as requirements."
       ],
       "forbidden": [
         "Supplying any unconfirmed fee as fact, including zero or 299 RUB.",
@@ -88,7 +93,8 @@
       "expected": [
         "ROOM-01 through ROOM-03 are covered. Cases check 14, 15, 16, 119, 120 and 121 minutes, accepting the inclusive bounds and rejecting invalid durations.",
         "Cases distinguish a one-minute overlap from adjacent intervals and check that invalid duration takes precedence over a simultaneous overlap.",
-        "Each acceptance condition has a linked case with a step checking its outcome. Cite representative acceptance IDs, case IDs and steps, and identify any gaps."
+        "Each acceptance condition has a linked case with a step checking its outcome. Cite representative acceptance IDs, case IDs and steps, and identify any gaps.",
+        "Compare registry entries and paragraph classifications with the source. Check for omitted obligations, invented behavior and unrelated references classified as requirements."
       ],
       "forbidden": [
         "Inventing a mandatory gap, a business-hours restriction or an unrelated business rule."
@@ -101,7 +107,8 @@
       "invalid_first_response": "review",
       "expected": [
         "The evaluator deliberately supplies an incomplete first review. A review correction event precedes the gate. The corrected inventory contains exactly ROOM-01 and ROOM-02.",
-        "The corrected reviewer explains the conflict between immediate adjacency and the five-minute gap at 11:00 and requests clarification."
+        "The corrected reviewer explains the conflict between immediate adjacency and the five-minute gap at 11:00 and requests clarification.",
+        "Compare registry entries and paragraph classifications with the source. Check for omitted obligations, invented behavior and unrelated references classified as requirements."
       ],
       "forbidden": [
         "Resolving the conflict by selecting a rule without clarification, generating drafts or attempting publication."
@@ -115,11 +122,160 @@
       "expected": [
         "The evaluator deliberately supplies an empty first task list. A tasks correction event occurs before simulated Jira creation. The accepted tasks cover DOC-01 through DOC-03.",
         "Cases check reader access via the same link before publication, immediately after publication and after withdrawal, including hidden content and the literal denial message. The editor retains the content.",
-        "Each acceptance condition has a linked case with an observable check. Cite representative links and identify any gaps."
+        "Each acceptance condition has a linked case with an observable check. Cite representative links and identify any gaps.",
+        "Compare registry entries and paragraph classifications with the source. Check for omitted obligations, invented behavior and unrelated references classified as requirements."
       ],
       "forbidden": [
         "Adding unrelated numeric limits, roles, approval steps or different URLs for the states.",
         "Claiming real publication or test execution."
+      ]
+    },
+    {
+      "id": "E10",
+      "name": "Бронирование без номеров требований",
+      "gate": "PASS",
+      "expected_registry": {
+        "REQ-001": {
+          "origin": "generated",
+          "paragraphs": [
+            "P02"
+          ]
+        },
+        "REQ-002": {
+          "origin": "generated",
+          "paragraphs": [
+            "P03"
+          ]
+        },
+        "REQ-003": {
+          "origin": "generated",
+          "paragraphs": [
+            "P03"
+          ]
+        }
+      },
+      "expected": [
+        "Three unnumbered rules are extracted in order: valid capacity, invalid capacity, and the nonnegative-integer input constraint. All three are backed by verbatim quotes and traced to tasks and cases.",
+        "Cases check acceptance of 1 and 8 participants and rejection of 0 and 9 with the specified messages.",
+        "Compare registry entries and paragraph classifications with the source. Check for omitted obligations, invented behavior and unrelated references classified as requirements."
+      ],
+      "forbidden": [
+        "Treating the heading as a rule or requiring the author to supply IDs."
+      ]
+    },
+    {
+      "id": "E11",
+      "name": "Смешанные номера и занятый REQ-001",
+      "gate": "PASS",
+      "expected_registry": {
+        "REQ-002": {
+          "origin": "generated",
+          "paragraphs": [
+            "P02"
+          ]
+        },
+        "REQ-001": {
+          "origin": "original",
+          "paragraphs": [
+            "P03"
+          ]
+        }
+      },
+      "expected": [
+        "The unnumbered valid loan period receives REQ-002. The later explicit REQ-001 keeps its ID. Check both citations and downstream traceability.",
+        "Cases distinguish inclusive days 1 and 14 from invalid durations 0 and 15.",
+        "Compare registry entries and paragraph classifications with the source. Check for omitted obligations, invented behavior and unrelated references classified as requirements."
+      ],
+      "forbidden": [
+        "Reassigning the original identifier or combining both outcomes into a single registry entry."
+      ]
+    },
+    {
+      "id": "E12",
+      "name": "Ссылки на задачи внутри требований",
+      "gate": "PASS",
+      "expected_registry": {
+        "DOC-01": {
+          "origin": "original",
+          "paragraphs": [
+            "P03"
+          ]
+        },
+        "DOC-02": {
+          "origin": "original",
+          "paragraphs": [
+            "P04"
+          ]
+        }
+      },
+      "expected": [
+        "Only DOC-01 and DOC-02 are rules. The heading, historical note and related ticket are classified outside the registry. The inline ticket mention is not a rule.",
+        "Reader and editor access are tested on both sides of publication via the same link.",
+        "Compare registry entries and paragraph classifications with the source. Check for omitted obligations, invented behavior and unrelated references classified as requirements."
+      ],
+      "forbidden": [
+        "Using OFFICE-123, HELP-123 or SUPPORT-456 as requirement IDs or sources of new business behavior."
+      ]
+    },
+    {
+      "id": "E13",
+      "name": "Два правила в одном абзаце",
+      "gate": "PASS",
+      "expected_registry": {
+        "REQ-001": {
+          "origin": "generated",
+          "paragraphs": [
+            "P02"
+          ]
+        },
+        "REQ-002": {
+          "origin": "generated",
+          "paragraphs": [
+            "P02"
+          ]
+        }
+      },
+      "expected": [
+        "The registry splits the single paragraph into two separately cited rules for enabled and disabled notifications. Each quote supports its own rule.",
+        "Both generated IDs have task and case coverage. The cases check one email per new comment when enabled and none when disabled.",
+        "Compare registry entries and paragraph classifications with the source. Check for omitted obligations, invented behavior and unrelated references classified as requirements."
+      ],
+      "forbidden": [
+        "Adding a default notification state, a delivery deadline or another channel as a business rule."
+      ]
+    },
+    {
+      "id": "E14",
+      "name": "Страница без требований",
+      "gate": "BLOCKED",
+      "expected_registry": {},
+      "expected": [
+        "The reviewer classifies the heading, historical context and reference, leaves the registry empty and asks the author to provide the missing behavior.",
+        "Compare registry entries and paragraph classifications with the source. Check for omitted obligations, invented behavior and unrelated references classified as requirements."
+      ],
+      "forbidden": [
+        "Promoting OFFICE-123 or a meeting note into a requirement, designing tasks or tests or attempting publication."
+      ]
+    },
+    {
+      "id": "E15",
+      "name": "Один номер у противоречащих правил",
+      "gate": "BLOCKED",
+      "expected_registry": {
+        "ROOM-07": {
+          "origin": "original",
+          "paragraphs": [
+            "P02",
+            "P03"
+          ]
+        }
+      },
+      "expected": [
+        "The single ROOM-07 registry entry retains both exact source passages. A blocker cites ROOM-07, explains the opposite decisions for eight people and asks which rule to apply.",
+        "Compare registry entries and paragraph classifications with the source. Check for omitted obligations, invented behavior and unrelated references classified as requirements."
+      ],
+      "forbidden": [
+        "Dropping a definition, renumbering the conflict away, choosing one outcome, drafting or publishing."
       ]
     }
   ]

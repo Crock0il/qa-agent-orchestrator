@@ -1,4 +1,5 @@
 """Shared, versioned data contracts. No network or filesystem dependencies."""
+import re
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -17,6 +18,12 @@ class Source(Record):
     title: Text
     text: Text
 
+    @property
+    def paragraphs(self) -> dict[str, str]:
+        """Address the original snapshot, keeping line breaks inside a paragraph."""
+        parts = re.split(r"\n(?:[ \t]*\n)+", self.text.replace("\r\n", "\n").replace("\r", "\n"))
+        return {f"P{i:02d}": part.strip() for i, part in enumerate(parts, 1)}
+
 
 class Finding(Record):
     severity: Literal["blocker", "warning"]
@@ -26,11 +33,41 @@ class Finding(Record):
     question: str
 
 
-class Review(Record):
+class Evidence(Record):
+    paragraph_id: Text
+    quote: Text
+
+
+class Requirement(Record):
+    id: Text
+    origin: Literal["original", "generated"]
+    statement: Text
+    evidence: Annotated[list[Evidence], Field(min_length=1)]
+
+
+class OtherParagraph(Record):
+    paragraph_id: Text
+    kind: Literal["heading", "context", "reference", "example", "unreviewed"]
+
+
+class ReviewBase(Record):
     decision: Literal["PASS", "BLOCKED"]
     summary: Text
-    requirement_ids: list[Text]
     findings: list[Finding]
+
+
+class LegacyReview(ReviewBase):
+    """Read-only display of snapshots saved before paragraph evidence was collected."""
+    requirement_ids: list[Text]
+
+
+class Review(ReviewBase):
+    registry: list[Requirement]
+    other_paragraphs: list[OtherParagraph]
+
+    @property
+    def requirement_ids(self) -> list[str]:
+        return [entry.id for entry in self.registry]
 
 
 class Task(Record):
@@ -97,7 +134,7 @@ class Event(Record):
 
 
 class Run(Record):
-    schema_version: Literal["1.0", "1.1"] = "1.1"
+    schema_version: Literal["1.0", "1.1", "1.2"] = "1.2"
     run_id: Text
     mode: Literal["demo", "eval", "preview", "staged"]
     evaluation_id: str | None = None
@@ -106,7 +143,7 @@ class Run(Record):
     destination_fingerprint: str = ""
     status: Literal["RUNNING", "BLOCKED", "ERROR", "DRAFT", "JIRA_READY", "QASE_READY", "DONE", "UNCERTAIN"] = "RUNNING"
     gate: Literal["PASS", "BLOCKED", "PENDING"] = "PENDING"
-    review: Review | None = None
+    review: Review | LegacyReview | None = None
     tasks: list[Task] = Field(default_factory=list)
     cases: list[Case] = Field(default_factory=list)
     jira: dict[str, str] = Field(default_factory=dict)

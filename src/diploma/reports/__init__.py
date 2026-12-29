@@ -3,10 +3,12 @@ import html
 import re
 import unicodedata
 
-from diploma.contracts import Run
+from diploma.contracts import Review, Run
 
 KINDS = {"positive": "Позитивный", "negative": "Негативный", "boundary": "Граничный"}
 SEVERITIES = {"warning": "Предупреждение", "blocker": "Блокирующее замечание"}
+PARAGRAPH_KINDS = {"heading": "Заголовок", "context": "Контекст", "reference": "Ссылка",
+                   "example": "Пример", "unreviewed": "Проверка безопасности остановила анализ"}
 
 
 def markdown_text(value: str) -> str:
@@ -52,6 +54,26 @@ def markdown(run: Run) -> str:
             lines.append(f"- **{SEVERITIES[finding.severity]}**{refs} — {markdown_text(finding.message)}")
             if finding.question:
                 lines.append(f"  - {markdown_text(finding.question)}")
+        if isinstance(run.review, Review):
+            lines.extend(["", "## Реестр требований", ""])
+            if run.review.registry:
+                lines.extend(["| ID | Происхождение | Требование | Абзац и цитата |", "| --- | --- | --- | --- |"])
+                for entry in run.review.registry:
+                    origin = "Из источника" if entry.origin == "original" else "Присвоен"
+                    quotes = "<br>".join(f"{markdown_text(e.paragraph_id)} · {markdown_text(e.quote)}"
+                                         for e in entry.evidence)
+                    lines.append(f"| {markdown_text(entry.id)} | {origin} | {markdown_text(entry.statement)} | {quotes} |")
+            else:
+                lines.append("Реестр пуст.")
+            if run.review.other_paragraphs:
+                lines.extend(["", "### Остальные абзацы", ""])
+                paragraphs = source.paragraphs
+                unsafe = any(f.category == "injection" for f in run.review.findings)
+                for item in run.review.other_paragraphs:
+                    label = f"- {markdown_text(item.paragraph_id)} · {PARAGRAPH_KINDS[item.kind]}"
+                    if not unsafe and item.kind != "unreviewed":
+                        label += " · " + markdown_text(paragraphs.get(item.paragraph_id, ""))
+                    lines.append(label)
         if run.tasks or run.cases:
             lines.extend(["", "## Покрытие", "", "| Правило | Задачи и Jira | Кейсы и Qase |",
                           "| --- | --- | --- |"])

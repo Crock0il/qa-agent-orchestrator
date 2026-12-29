@@ -134,7 +134,9 @@ class Engine:
                 raise ValueError("Исправление реестра не может снять ранее выявленный блокер.")
             check_review(candidate)
 
-        return self.generate_checked(run, "review", {"source": run.source.model_dump()}, Review, verify)
+        source = run.source.model_dump(exclude={"text"})
+        source["paragraphs"] = run.source.paragraphs
+        return self.generate_checked(run, "review", {"source": source}, Review, verify)
 
     def _design(self, run: Run):
         check_tasks(run)
