@@ -176,7 +176,7 @@ def doctor(
 
 @app.command(cls=_Command)
 def demo() -> None:
-    """Проанализировать два локальных примера через Codex."""
+    """Проанализировать два встроенных примера через Codex."""
     with _engine() as engine:
         ok = True
         for source, expected in zip(demo_sources(Path.cwd()), (("PASS", "DRAFT"), ("BLOCKED", "BLOCKED")), strict=True):
@@ -238,7 +238,7 @@ def review(
 
 @app.command("eval", cls=_Command)
 def run_evaluation() -> None:
-    """Оценить шесть сценариев с моделью-судьёй."""
+    """Оценить весь контрольный набор с моделью-судьёй."""
     with _engine() as engine:
         report = evaluate(Path.cwd(), engine, _emit)
         table = Table("ID", "Сценарий", "Решение", "Оценка")

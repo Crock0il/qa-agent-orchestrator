@@ -123,7 +123,8 @@ class LiveServices:
             refs = f"Источник — {source} (версия {run.source.version})\nТребования — {', '.join(item.requirement_ids)}"
             if target == "jira":
                 tool = "jira_create_issue"
-                body = [item.description, "", "Критерии приёмки", *("- " + v for v in item.acceptance)]
+                body = [item.description, "", "Критерии приёмки",
+                        *(f"- {key} — {text}" for key, text in item.criteria.items())]
                 if item.dependencies:
                     body.append("Зависимости — " + ", ".join(item.dependencies))
                 args = dict(project_key=self.at.project, issue_type=self.at.issue_type,
@@ -134,7 +135,8 @@ class LiveServices:
                 if not all(re.fullmatch(self.at.project + r"-[1-9][0-9]*", key) for key in keys):
                     raise ValueError("Отсутствуют подтверждённые ключи учебных задач Jira")
                 args = dict(code=self.qa.project, suite_id=self.qa.suite_id, title=title,
-                            description=refs + "\nJira — " + ", ".join(keys),
+                            description=refs + "\nJira — " + ", ".join(keys)
+                            + "\nКритерии приёмки — " + ", ".join(item.acceptance_ids),
                             preconditions="\n".join(item.preconditions), steps_type="classic",
                             steps=[{"action": s.action, "expected_result": s.expected} for s in item.steps])
             actions.append(Action(target=target, local_id=item.id, destination=dest, arguments=args,

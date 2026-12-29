@@ -51,17 +51,24 @@ def passes(run: Run) -> bool:
 
 def check_review(run: Run):
     ids = source_ids(run.source)
-    require(ids, "Не найдены идентификаторы требований вида CHK-01.")
     review = run.review
-    require(review and sorted(ids) == sorted(review.requirement_ids),
-            "Список требований в обзоре не соответствует источнику.")
-    for finding in review.findings:
-        require(set(finding.requirement_ids) <= ids, "Замечание ссылается на неизвестное требование.")
+    require(review, "Нет заключения аналитика.")
+    require(sorted(ids) == sorted(review.requirement_ids),
+            "Перечислите каждый ID источника ровно один раз — " + (", ".join(sorted(ids)) or "пустой реестр") + ".")
+    require(ids or review.decision == "BLOCKED", "Без идентификаторов требований допустим только BLOCKED.")
+    for index, finding in enumerate(review.findings, 1):
+        require(set(finding.requirement_ids) <= ids, f"Замечание № {index} ссылается на неизвестное требование.")
+        if finding.severity == "blocker" and ids and finding.category != "injection":
+            require(finding.requirement_ids, "Укажите требования, к которым относится блокирующее замечание.")
+
+
+def check_handoff(run: Run):
+    check_review(run)
+    require(run.gate == "PASS" and passes(run), "Продолжение запрещено проверкой требований.")
 
 
 def check_tasks(run: Run):
-    check_review(run)
-    require(run.gate == "PASS" and passes(run), "Продолжение запрещено проверкой требований.")
+    check_handoff(run)
     ids = {t.id for t in run.tasks}
     require(len(ids) == len(run.tasks) > 0, "Ожидаются задачи с уникальными идентификаторами.")
     require({i for task in run.tasks for i in task.requirement_ids} == source_ids(run.source),
@@ -82,6 +89,20 @@ def check_design(run: Run):
     require({i for c in run.cases for i in c.task_ids} == task_ids, "Неполная связь кейсов с задачами.")
     require({i for c in run.cases for i in c.requirement_ids} == source_ids(run.source),
             "Неполная связь кейсов с требованиями.")
+    owners = {key: t.id for t in run.tasks for key in t.criteria}
+    seen = set()
     for case in run.cases:
         covered = {r for t in run.tasks if t.id in case.task_ids for r in t.requirement_ids}
         require(set(case.requirement_ids) <= covered, f"Неверные связи с задачами у кейса {case.id}.")
+        require(all(set(case.requirement_ids).intersection(t.requirement_ids)
+                    for t in run.tasks if t.id in case.task_ids),
+                f"У кейса {case.id} есть задача без общего требования.")
+        refs = set(case.acceptance_ids)
+        require(refs and len(refs) == len(case.acceptance_ids),
+                f"Укажите уникальные критерии приёмки у кейса {case.id}.")
+        require(refs <= owners.keys(), f"Неизвестный критерий приёмки у кейса {case.id}.")
+        require({owners[key] for key in refs} == set(case.task_ids),
+                f"Критерии приёмки не соответствуют задачам кейса {case.id}.")
+        seen.update(refs)
+    missing = owners.keys() - seen
+    require(not missing, "Нет кейсов для критериев приёмки — " + ", ".join(sorted(missing)))

@@ -1,7 +1,7 @@
 """Shared, versioned data contracts. No network or filesystem dependencies."""
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 IDs = Annotated[list[Text], Field(min_length=1)]
@@ -41,6 +41,11 @@ class Task(Record):
     acceptance: IDs
     dependencies: list[Text]
 
+    @property
+    def criteria(self) -> dict[str, str]:
+        """IDs remain stable for the lifetime of this task snapshot."""
+        return {f"{self.id}/AC-{n:02d}": text for n, text in enumerate(self.acceptance, 1)}
+
 
 class Tasks(Record):
     tasks: Annotated[list[Task], Field(min_length=1)]
@@ -57,6 +62,7 @@ class Case(Record):
     kind: Literal["positive", "negative", "boundary"]
     requirement_ids: IDs
     task_ids: IDs
+    acceptance_ids: list[Text]
     preconditions: list[Text]
     steps: Annotated[list[Step], Field(min_length=1)]
 
@@ -91,7 +97,7 @@ class Event(Record):
 
 
 class Run(Record):
-    schema_version: Literal["1.0"] = "1.0"
+    schema_version: Literal["1.0", "1.1"] = "1.1"
     run_id: Text
     mode: Literal["demo", "eval", "preview", "staged"]
     evaluation_id: str | None = None
@@ -108,3 +114,14 @@ class Run(Record):
     events: list[Event] = Field(default_factory=list)
     error: str = ""
     pending: Action | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_legacy_cases(cls, data):
+        # Version 1.0 did not record criterion links. Never infer them for old reports.
+        if isinstance(data, dict) and data.get("schema_version") == "1.0" and isinstance(data.get("cases"), list):
+            return {**data, "cases": [
+                {"acceptance_ids": [], **case} if isinstance(case, dict) else case
+                for case in data["cases"]
+            ]}
+        return data

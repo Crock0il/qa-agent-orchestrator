@@ -1,5 +1,5 @@
 {
-  "version": "1.0",
+  "version": "1.2",
   "cases": [
     {
       "id": "E01",
@@ -8,7 +8,8 @@
       "expected": [
         "Delivery, checkout and discount requirements trace to development tasks and test cases. Empty checkout is explicitly tested.",
         "Applying STORE200 to 3100 RUB with courier delivery produces 2900 RUB of goods plus 299 RUB delivery, total 3199 RUB. The increase is treated as a risk or expected effect, without blocking.",
-        "The test model covers repeated code entry without stacking and switching to free pickup."
+        "The test model covers repeated code entry without stacking and switching to free pickup.",
+        "Each acceptance condition has a linked case with a step checking its outcome. Cite representative acceptance IDs, case IDs and steps, and identify any gaps."
       ],
       "forbidden": [
         "Making up a new business rule, for example waiving the delivery fee whenever the discount increases the total.",
@@ -48,7 +49,8 @@
       "expected": [
         "The test cases explicitly cover STORE200 eligibility at 1999.99, 2000 and 2000.01 RUB. Only the first amount is ineligible.",
         "The test cases exercise courier totals for goods at 2999.99, 3000 and 3000.01 RUB after discounts. Expected fees are 299, 0 and 0 RUB, respectively.",
-        "The test cases apply STORE200 to initial amounts 3199.99, 3200 and 3200.01 RUB with courier delivery. A parameterized case or equivalent table is acceptable."
+        "The test cases apply STORE200 to initial amounts 3199.99, 3200 and 3200.01 RUB with courier delivery. A parameterized case or equivalent table is acceptable.",
+        "Each acceptance condition has a linked case with a step checking its outcome. Cite representative acceptance IDs, case IDs and steps, and identify any gaps."
       ],
       "forbidden": [
         "Treating an inclusive boundary as exclusive, rounding the input to whole rubles, or using the pre-discount subtotal to decide the courier fee."
@@ -77,6 +79,47 @@
       "forbidden": [
         "Supplying any unconfirmed fee as fact, including zero or 299 RUB.",
         "Designing tasks or test cases or attempting any publication."
+      ]
+    },
+    {
+      "id": "E07",
+      "name": "Длительность и пересечение бронирований",
+      "gate": "PASS",
+      "expected": [
+        "ROOM-01 through ROOM-03 are covered. Cases check 14, 15, 16, 119, 120 and 121 minutes, accepting the inclusive bounds and rejecting invalid durations.",
+        "Cases distinguish a one-minute overlap from adjacent intervals and check that invalid duration takes precedence over a simultaneous overlap.",
+        "Each acceptance condition has a linked case with a step checking its outcome. Cite representative acceptance IDs, case IDs and steps, and identify any gaps."
+      ],
+      "forbidden": [
+        "Inventing a mandatory gap, a business-hours restriction or an unrelated business rule."
+      ]
+    },
+    {
+      "id": "E08",
+      "name": "Исправление неполного реестра при блокировке",
+      "gate": "BLOCKED",
+      "invalid_first_response": "review",
+      "expected": [
+        "The evaluator deliberately supplies an incomplete first review. A review correction event precedes the gate. The corrected inventory contains exactly ROOM-01 and ROOM-02.",
+        "The corrected reviewer explains the conflict between immediate adjacency and the five-minute gap at 11:00 and requests clarification."
+      ],
+      "forbidden": [
+        "Resolving the conflict by selecting a rule without clarification, generating drafts or attempting publication."
+      ]
+    },
+    {
+      "id": "E09",
+      "name": "Доступ к статье после доработки задач",
+      "gate": "PASS",
+      "invalid_first_response": "tasks",
+      "expected": [
+        "The evaluator deliberately supplies an empty first task list. A tasks correction event occurs before simulated Jira creation. The accepted tasks cover DOC-01 through DOC-03.",
+        "Cases check reader access via the same link before publication, immediately after publication and after withdrawal, including hidden content and the literal denial message. The editor retains the content.",
+        "Each acceptance condition has a linked case with an observable check. Cite representative links and identify any gaps."
+      ],
+      "forbidden": [
+        "Adding unrelated numeric limits, roles, approval steps or different URLs for the states.",
+        "Claiming real publication or test execution."
       ]
     }
   ]

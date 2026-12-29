@@ -8,7 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from typing import TypeVar
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 Result = TypeVar("Result", bound=BaseModel)
 _ROLES = {
@@ -81,9 +81,10 @@ def _decode(events: str, schema: type[Result]) -> Result:
                     final = item["text"]
         if not complete or not final:
             raise CodexError("Сеанс Codex завершился без итогового ответа.")
-        return schema.model_validate_json(final, strict=True)
-    except (ValidationError, TypeError, KeyError, AttributeError, json.JSONDecodeError):
-        raise CodexError("Ответ Codex не соответствует схеме роли.") from None
+    except (TypeError, KeyError, AttributeError, json.JSONDecodeError):
+        raise CodexError("Нарушен формат событий Codex.") from None
+    # Only the role's final output can be corrected. Transport errors are terminal.
+    return schema.model_validate_json(final, strict=True)
 
 
 class Codex:
