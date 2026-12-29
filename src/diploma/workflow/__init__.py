@@ -160,7 +160,7 @@ class Engine:
             self._record(run, target, f"Имитация {target} · {item.id} → {keys[item.id]}")
 
     def live(self, page_id: str, staged: bool = False) -> Run:
-        require(bool(re.fullmatch(r"[0-9]+", page_id)), "Нужен цифровой ID страницы Confluence.")
+        require(bool(re.fullmatch(r"[1-9][0-9]*", page_id)), "Нужен цифровой ID страницы Confluence без ведущих нулей.")
         with self.busy("Читаю требования из Confluence…"):
             source = self.services().read(page_id)
         require(source.page_id == page_id, "Получена другая страница Confluence.")
@@ -174,7 +174,7 @@ class Engine:
         if mode == "eval":
             run.evaluation_id = evaluation_id or new_evaluation_id()
         if mode in {"preview", "staged"}:
-            run.destination_fingerprint = self.services().destination_fingerprint()
+            run.destination_fingerprint = self.services().destination_fingerprint(source.page_id)
         self._record(run, "source", f"{run.run_id} · Источник {source.page_id}, версия {source.version}")
         try:
             self._record(run, "review", "Проверка безопасности и анализ требований")
@@ -207,8 +207,8 @@ class Engine:
 
     def _plan(self, run: Run, target: str) -> list[Action]:
         live = self.services()
-        require(run.destination_fingerprint == live.destination_fingerprint(),
-                "Настройки учебных проектов изменены. Восстановите их или выполните новый анализ.")
+        require(run.destination_fingerprint == live.destination_fingerprint(run.source.page_id),
+                "Изменились источник или настройки учебных проектов. Проверьте их или выполните новый анализ.")
         require(live.read(run.source.page_id) == run.source,
                 "Страница изменена. Повторите анализ перед отправкой.")
         actions = live.prepare(target, run)
